@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.1 — 修复导入内容不全
+
+- 根因：`finalNode` 只是该轮的**最后一个步骤**，而一条回复常由多个步骤拼成（中间夹着工具调用），
+  所以只导入了最后一段。
+- 新增 `collectTurnMarkdown()`：按 `turn` 聚合该轮所有 assistant 步骤，按 `seq` 排序、按
+  `messageId + seq + step` 去重后拼接。
+- 新增独立测试 `dev/test_turn_aggregate.cjs`（5 条断言：两段都在、顺序正确、不串轮、单节点仍可用）。
+
 ## 0.12.0 — 修复冷启动丢侧边栏
 
 - 根因：`apply` 里直接 `slots.register('sidebar.panellist', …)`，冷启动时该插槽尚未声明，
