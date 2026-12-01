@@ -166,6 +166,21 @@ node dev/test_turn_aggregate.cjs
 - [ ] 同步滚动改成块级对齐
 - [ ] 版本历史（现在只有内存内撤销）
 
+## 交流与反馈
+
+用得顺手或不顺手，都欢迎直接提 [Issue](https://github.com/oWo1025/dsh-wechat-tool/issues)。
+
+也可以加微信交流群，二维码放在下面（把图片存成 `docs/wechat-qr.png` 就会显示）：
+
+![交流群二维码](docs/wechat-qr.png)
+
+<!--
+维护提示：
+1. 二维码图片放 docs/wechat-qr.png，本文件会自动引用；
+2. 群码 7 天过期，过期前换图即可，链接不用改；
+3. 插件里的「交流与反馈」按钮就指向本节的锚点 #交流与反馈。
+-->
+
 ## 许可
 
 MIT。渲染内核移植自「公众号排版工作台」，同样 MIT。
