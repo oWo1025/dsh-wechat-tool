@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path'
 export const name = 'dsh-wechat-typeset'
 
 /** 与 package.json 对齐，只用于 /health 自证。 */
-const VERSION = '0.9.0'
+const VERSION = '0.10.0'
 
 const ROUTE_PATH = '/dsh-wechat-typeset'
 const BODY_LIMIT = 4 * 1024 * 1024
@@ -100,6 +100,29 @@ function decodeEntities(input) {
     .replace(/&amp;/g, '&')
 }
 
+
+/**
+ * 基本防护：拒绝跨站 Origin，写操作要求自定义头。
+ * 跨站的普通表单发不出自定义头，浏览器又会带上 Origin，挡住这两类就够本地场景。
+ */
+function isTrusted(req) {
+  const origin = req.headers.origin || req.headers.referer
+  if (origin) {
+    try {
+      const source = new URL(origin)
+      const host = req.headers.host
+      // 带了 Origin 却对不上（或压根没有 Host）都不可信
+      if (!host || source.host !== host) return false
+    } catch {
+      return false
+    }
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    if (req.headers['x-wt-client'] !== 'wechat-typeset') return false
+  }
+  return true
+}
+
 /** 写 JSON 响应。 */
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload)
@@ -165,6 +188,11 @@ export function apply(ctx, rawConfig) {
       return
     }
     const pathname = url.pathname
+
+    if (!isTrusted(req)) {
+      sendJson(res, 403, { ok: false, error: 'forbidden' })
+      return
+    }
 
     if (pathname === `${ROUTE_PATH}/hello` && req.method === 'POST') {
       try {

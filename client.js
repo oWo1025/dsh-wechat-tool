@@ -2906,6 +2906,7 @@ function buildStylePrompt(profile, target) {
         decoDivider: '分割线（自动补两侧线）',
         elementsLib: '元素库',
         locate: '定位',
+        removeConfirm: '删除这个自定义装饰？已插入的正文不受影响。',
         style: '文风',
         styleTitle: '文风指纹',
         styleLearn: '学一篇样本',
@@ -3001,6 +3002,7 @@ function buildStylePrompt(profile, target) {
         decoDivider: 'Divider (auto side lines)',
         elementsLib: 'Elements',
         locate: 'Locate',
+        removeConfirm: 'Remove this decoration? Text already inserted is unaffected.',
         style: 'Voice',
         styleTitle: 'Voice fingerprint',
         styleLearn: 'Learn a sample',
@@ -3476,6 +3478,10 @@ color:var(--wt-ink);font-size:11.5px;cursor:pointer}
 border:1px solid var(--wt-line);border-radius:14px;box-shadow:0 22px 60px -24px rgba(0,0,0,.4)}
 .wt-modal-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--wt-border)}
 .wt-modal-title{font-size:13px;font-weight:650}
+.wt-editor,.wt-preview-scroll,.wt-modal-body{scrollbar-width:thin;scrollbar-color:var(--wt-line) transparent}
+.wt-editor::-webkit-scrollbar,.wt-preview-scroll::-webkit-scrollbar{width:8px;height:8px}
+.wt-editor::-webkit-scrollbar-thumb,.wt-preview-scroll::-webkit-scrollbar-thumb{background:var(--wt-line);border-radius:8px}
+.wt-editor::-webkit-scrollbar-thumb:hover,.wt-preview-scroll::-webkit-scrollbar-thumb:hover{background:var(--wt-muted)}
 .wt-modal-body{flex:1;overflow:auto;margin:0;padding:14px 16px;font-size:12.5px;line-height:1.75;white-space:pre-wrap;
 font-family:ui-monospace,"SF Mono","Cascadia Code",Menlo,Consolas,monospace;color:var(--wt-ink)}
 .wt-style-link{display:flex;gap:8px;margin-bottom:8px}
@@ -3556,7 +3562,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         saveTimer = 0
         fetch(`${ROUTE}/state`, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', 'x-wt-client': 'wechat-typeset' },
           body: JSON.stringify(snapshot),
         }).catch(() => {})
       }, 700)
@@ -3577,7 +3583,14 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [helpOpen, setHelpOpen] = useState(false)
       const [menuOpen, setMenuOpen] = useState(false)
       const [railOpen, setRailOpen] = useState(true)
-      const [openGroups, setOpenGroups] = useState({})
+      const [openGroups, setOpenGroups] = useState(() => {
+        try {
+          const raw = window.localStorage ? window.localStorage.getItem('dsh-wechat-typeset.groups.v1') : null
+          return raw ? JSON.parse(raw) : {}
+        } catch {
+          return {}
+        }
+      })
       const [showCopyTip, setShowCopyTip] = useState(false)
       const [customDecos, setCustomDecos] = useState(() => safeCustomList())
       const [decoMode, setDecoMode] = useState('block')
@@ -3600,6 +3613,8 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const past = useRef([])
       const future = useRef([])
       const lastPushAt = useRef(0)
+      // 收到「来自对话」的稿子时，面板不要立刻回写，避免覆盖按钮刚写入的内容
+      const skipSaveUntil = useRef(0)
 
       const templates = useMemo(() => templateList(), [])
       const palettes = useMemo(() => paletteList(), [])
@@ -3690,6 +3705,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         () =>
           bus.on((payload) => {
             if (payload && typeof payload.markdown === 'string') {
+              skipSaveUntil.current = Date.now() + 2000
               setMarkdown(payload.markdown)
               setOnboarded(true)
             }
@@ -3721,6 +3737,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
 
       useEffect(() => {
         if (!loaded) return
+        if (Date.now() < skipSaveUntil.current) return
         setSaving(true)
         saveStateSoon({
           version: 1,
@@ -3846,7 +3863,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         try {
           const response = await fetch(`${ROUTE}/fetch`, {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers: { 'content-type': 'application/json', 'x-wt-client': 'wechat-typeset' },
             body: JSON.stringify({ url }),
           })
           const body = await response.json()
@@ -3945,6 +3962,18 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             return
           }
           const text = await navigator.clipboard.readText()
+          if (text && text.trim() && markdown.trim() && typeof window.confirm === 'function') {
+            const zh = currentLang() === 'zh'
+            const replace = window.confirm(
+              zh
+                ? `文稿已有 ${markdown.length} 字。\n\n确定 = 用剪贴板内容替换\n取消 = 追加到末尾`
+                : `Replace the draft with the clipboard content? Cancel appends it.`,
+            )
+            commit(replace ? text : `${markdown.trimEnd()}\n\n${text}`)
+            setOnboarded(true)
+            flash(currentLang() === 'zh' ? `已读入 ${text.length} 字` : `Imported ${text.length} chars`)
+            return
+          }
           if (!text || !text.trim()) {
             flash(currentLang() === 'zh' ? '剪贴板是空的' : 'Clipboard is empty')
             return
@@ -4392,7 +4421,16 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                       {
                         type: 'button',
                         className: 'wt-group-head',
-                        onClick: () => setOpenGroups((prev) => ({ ...prev, [group.title]: !open })),
+                        onClick: () =>
+                          setOpenGroups((prev) => {
+                            const next = { ...prev, [group.title]: !open }
+                            try {
+                              if (window.localStorage) window.localStorage.setItem('dsh-wechat-typeset.groups.v1', JSON.stringify(next))
+                            } catch {
+                              /* 存不下不影响使用 */
+                            }
+                            return next
+                          }),
                       },
                       h('span', { className: 'wt-caret' }, open ? '▾' : '▸'),
                       h('span', null, group.title),
@@ -4473,7 +4511,15 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                                   ),
                                   h(
                                     'button',
-                                    { type: 'button', className: 'wt-deco-del', title: t('remove'), onClick: () => removeCustomDeco(deco.id) },
+                                    {
+                                      type: 'button',
+                                      className: 'wt-deco-del',
+                                      title: t('remove'),
+                                      onClick: () => {
+                                        if (!window.confirm(t('removeConfirm'))) return
+                                        removeCustomDeco(deco.id)
+                                      },
+                                    },
                                     '×',
                                   ),
                                 ),
@@ -4730,6 +4776,19 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
     }
 
     function findAssistantNode(root, messageId) {
+      // 快路径：宿主把节点存在 nodes.valuesCache 里，先扫这一层，命中就直接返回。
+      try {
+        const cache = root && root.nodes && (root.nodes.valuesCache || root.nodes.values)
+        if (cache && typeof cache.length === 'number') {
+          for (let i = 0; i < cache.length; i += 1) {
+            const finalNode = cache[i] && cache[i].data && cache[i].data.finalNode
+            if (finalNode && finalNode.messageId === messageId) return finalNode
+          }
+        }
+      } catch {
+        /* 结构变了就退回深度遍历 */
+      }
+
       const seen = new Set()
       let hit = null
       const walk = (value, depth) => {
@@ -4779,7 +4838,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       try {
         await fetch(`${ROUTE}/state`, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', 'x-wt-client': 'wechat-typeset' },
           body: JSON.stringify({
             version: 1,
             prefs: (state && state.prefs) || {},
@@ -4800,12 +4859,24 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
     function AssistantImportAction(props) {
       const [dialog, setDialog] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
-      const chatSnap = typeof props.useChat === 'function' ? props.useChat((state) => state) : null
+      // 不在每次状态变化时重新渲染：selector 只回一个便宜的指纹，快照存进 ref，
+      // 点击时才真正取正文。否则流式输出期间这个按钮会跟着每一帧重渲染。
+      const snapRef = React.useRef(null)
+      const fingerprint =
+        typeof props.useChat === 'function'
+          ? props.useChat((state) => {
+              snapRef.current = state
+              const nodes = state && state.nodes && state.nodes.valuesCache
+              const order = state && state.order
+              return `${nodes ? nodes.length : 0}:${order ? order.length : 0}`
+            })
+          : ''
       const messageId = props && props.messageId ? String(props.messageId) : ''
       const zh = currentLang() === 'zh'
 
       const extract = () => {
-        const node = chatSnap && messageId ? findAssistantNode(chatSnap, messageId) : null
+        const snap = snapRef.current
+        const node = snap && messageId ? findAssistantNode(snap, messageId) : null
         return node ? blocksToMarkdown(node.blocks) : ''
       }
 
@@ -4824,7 +4895,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         try {
           await fetch(`${ROUTE}/state`, {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers: { 'content-type': 'application/json', 'x-wt-client': 'wechat-typeset' },
             body: JSON.stringify({
               version: 1,
               prefs: (state && state.prefs) || {},
@@ -5040,7 +5111,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           try {
             fetch(`${ROUTE}/hello`, {
               method: 'POST',
-              headers: { 'content-type': 'application/json' },
+              headers: { 'content-type': 'application/json', 'x-wt-client': 'wechat-typeset' },
               body: JSON.stringify({
                 version: CLIENT_BUILD,
                 stage,
