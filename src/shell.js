@@ -265,6 +265,9 @@ window.__ModuleLoader__.load({
         undoHint: '撤销（Ctrl+Z）',
         redoHint: '重做（Ctrl+Shift+Z）',
         customDecos: '自定义装饰',
+        customPalette: '自定义配色',
+        customPaletteHint: '点色块用系统调色板取色，或直接输入 #rrggbb / rgb(r,g,b)。这些颜色供 @1–@6 与 @auto 取色。',
+        reset: '恢复默认',
         uploadSvg: '上传 SVG',
         uploadSvgHint: '支持从网上下载的 SVG；会自动去掉 <script>、套好尺寸，{main} / {line} 会替换成主题色。',
         decoBlock: '块级（独占一行）',
@@ -378,6 +381,9 @@ window.__ModuleLoader__.load({
         undoHint: 'Undo (Ctrl+Z)',
         redoHint: 'Redo (Ctrl+Shift+Z)',
         customDecos: 'Custom decorations',
+        customPalette: 'Custom palette',
+        customPaletteHint: 'Pick with the system color picker or type #rrggbb / rgb(r,g,b). Used by @1–@6 and @auto.',
+        reset: 'Reset',
         uploadSvg: 'Upload SVG',
         uploadSvgHint: 'Any SVG downloaded from the web; <script> is stripped, size is fitted, {main} / {line} become theme colors.',
         decoBlock: 'Block (own line)',
@@ -452,16 +458,21 @@ window.__ModuleLoader__.load({
     }
 
     // ---------------------------------------------------------------- 主题 / 渲染 / 体检
-    function paletteList() {
+    function paletteList(custom) {
       try {
         const palettes = vendor.themes.palettes || {}
         const order = vendor.themes.paletteOrder || Object.keys(palettes)
-        return order
+        const list = order
           .map((id) => {
             const item = palettes[id]
             return item ? { id, name: item.name || id, colors: item.colors || [] } : null
           })
           .filter(Boolean)
+        // 自定义配色排在最后，id 固定为 custom
+        if (Array.isArray(custom) && custom.length) {
+          list.push({ id: 'custom', name: currentLang() === 'zh' ? '自定义' : 'Custom', colors: custom.slice() })
+        }
+        return list
       } catch {
         return []
       }
@@ -472,7 +483,7 @@ window.__ModuleLoader__.load({
      * 直接改主题模板里的 font-size，比事后替换渲染结果干净。
      */
     function buildTheme(options) {
-      const { themeId, size, paletteId, template } = options
+      const { themeId, size, paletteId, template, customPalette } = options
       let th
       if (template) {
         try {
@@ -495,8 +506,13 @@ window.__ModuleLoader__.load({
           if (typeof th[key] === 'string') th[key] = th[key].replace(/font-size:\s*\d+px/, `font-size:${s}`)
         }
       }
-      const palettes = paletteList()
-      const palette = palettes.find((item) => item.id === paletteId) || palettes[0]
+      const palettes = paletteList(customPalette)
+      const palette =
+        (paletteId === 'custom' && Array.isArray(customPalette) && customPalette.length
+          ? { colors: customPalette }
+          : null) ||
+        palettes.find((item) => item.id === paletteId) ||
+        palettes[0]
       th.palette = palette ? palette.colors.slice() : []
       return th
     }
@@ -669,6 +685,49 @@ window.__ModuleLoader__.load({
     /** 宿主 layout 服务：用来把面板关掉、回到对话。 */
     let layoutApi = null
 
+    /** 颜色解析：支持 #rgb / #rrggbb / rgb(r,g,b)，返回标准的 #rrggbb。 */
+    function parseColor(input) {
+      const value = String(input || '').trim()
+      const hex = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value)
+      if (hex) {
+        let body = hex[1]
+        if (body.length === 3) body = body.split('').map((ch) => ch + ch).join('')
+        return `#${body.toLowerCase()}`
+      }
+      const rgb = /^rgba?\s*\(?\s*(\d{1,3})\s*[, ]\s*(\d{1,3})\s*[, ]\s*(\d{1,3})/i.exec(value)
+      if (rgb) {
+        const parts = [rgb[1], rgb[2], rgb[3]].map((n) => Math.max(0, Math.min(255, Number(n))))
+        return `#${parts.map((n) => n.toString(16).padStart(2, '0')).join('')}`
+      }
+      return null
+    }
+
+    /** 自定义配色：存 localStorage，最多 6 个颜色。 */
+    const PALETTE_KEY = 'dsh-wechat-typeset.palette.v1'
+    const PALETTE_DEFAULT = ['#f4917f', '#e8c86a', '#86c48f', '#7fb2dd']
+
+    function loadCustomPalette() {
+      try {
+        const raw = window.localStorage ? window.localStorage.getItem(PALETTE_KEY) : null
+        const list = raw ? JSON.parse(raw) : null
+        if (Array.isArray(list) && list.length) {
+          const clean = list.map((c) => parseColor(c)).filter(Boolean).slice(0, 6)
+          if (clean.length) return clean
+        }
+      } catch {
+        /* 落回默认 */
+      }
+      return PALETTE_DEFAULT.slice()
+    }
+
+    function saveCustomPalette(list) {
+      try {
+        if (window.localStorage) window.localStorage.setItem(PALETTE_KEY, JSON.stringify(list.slice(0, 6)))
+      } catch {
+        /* 存不下不影响使用 */
+      }
+    }
+
     /** 文风档案：存在 localStorage（和 vendor 的自定义装饰同一处），可随备份导出。 */
     const STYLE_KEY = 'dsh-wechat-typeset.styles.v1'
 
@@ -766,6 +825,9 @@ background:var(--wt-surface);color:var(--wt-ink);font-size:12.5px;cursor:pointer
 .wt-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04))}
 .wt-btn:active{background:var(--wt-active)}
 .wt-btn:active{transform:translateY(1px)}
+.wt-btn-icon{display:inline-flex;align-items:center;justify-content:center;width:27px;padding:0;color:var(--wt-muted)}
+.wt-btn-icon:hover{color:var(--wt-ink)}
+.wt-btn-icon:disabled{opacity:.4;cursor:not-allowed}
 .wt-btn.wt-btn-primary{background:var(--wt-primary);border-color:transparent;color:#fff;font-weight:600}
 .wt-btn.wt-btn-primary:hover,.wt-btn.wt-btn-primary:active{background:var(--wt-primary-hover);color:#fff;filter:none}
 .wt-btn.wt-btn-primary:disabled{background:var(--wt-line);color:var(--wt-muted);cursor:not-allowed}
@@ -856,6 +918,25 @@ border:1px solid var(--wt-line);border-radius:12px;box-shadow:var(--wt-elev-prom
 .wt-ai-locate{flex:none;height:22px;padding:0 8px;border-radius:6px;border:1px solid var(--wt-line);background:transparent;
 color:var(--wt-ink);font-size:11.5px;cursor:pointer}
 .wt-ai-locate:hover{border-color:var(--wt-accent);color:var(--wt-accent)}
+.wt-palette-pop{position:absolute;right:12px;top:48px;z-index:8;width:min(360px,calc(100% - 24px));
+background:var(--wt-surface);border:1px solid var(--wt-line);border-radius:12px;
+box-shadow:var(--wt-elev-prominent),inset 0 0 0 .5px var(--wt-border);padding:12px 14px}
+.wt-palette-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.wt-palette-title{font-size:13px;font-weight:650}
+.wt-palette-hint{font-size:11.5px;color:var(--wt-muted);line-height:1.65;margin-bottom:10px}
+.wt-palette-list{display:flex;flex-direction:column;gap:6px}
+.wt-palette-slot{display:flex;align-items:center;gap:8px}
+.wt-color{width:30px;height:26px;padding:0;border:1px solid var(--wt-line);border-radius:7px;background:transparent;cursor:pointer}
+.wt-color::-webkit-color-swatch-wrapper{padding:2px}
+.wt-color::-webkit-color-swatch{border:0;border-radius:5px}
+.wt-hex{flex:1;min-width:0;height:26px;font-size:12px}
+.wt-color-del{border:0;background:transparent;color:var(--wt-muted);cursor:pointer;font-size:13px;padding:2px 4px;border-radius:4px}
+.wt-color-del:hover{color:var(--dsw-alias-state-error,#f04438)}
+.wt-color-add{height:26px;border-radius:7px;border:1px dashed var(--wt-line);background:transparent;color:var(--wt-muted);
+cursor:pointer;font-size:14px;line-height:1}
+.wt-color-add:hover{border-color:var(--wt-accent);color:var(--wt-accent)}
+.wt-palette-preview{display:flex;gap:4px;margin-top:10px}
+.wt-palette-preview span{flex:1;height:8px;border-radius:999px}
 .wt-style-pop{position:absolute;right:12px;top:48px;z-index:7;width:min(560px,calc(100% - 24px));background:var(--wt-surface);
 border:1px solid var(--wt-line);border-radius:12px;box-shadow:var(--wt-elev-prominent);padding:12px 14px}
 .wt-style-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
@@ -909,6 +990,28 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         h('rect', { x: 3.6, y: 2.6, width: 12.4, height: 18.8, rx: 2.6, strokeWidth: 1.7 }),
         h('path', { d: 'M6.6 7.2h6.4M6.6 10.4h6.4M6.6 13.6h3.4', strokeWidth: 1.5, strokeLinecap: 'round' }),
         h('path', { d: 'M17.6 8.6l2.6 2.6-5.4 5.4-2.8.4.4-2.8z', strokeWidth: 1.6, strokeLinejoin: 'round' }),
+      )
+    }
+
+    /** 撤销：向左的回环箭头。 */
+    function IconUndo(props) {
+      const size = (props && props.size) || 15
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' },
+        h('path', { d: 'M9.5 5.5 5 10l4.5 4.5', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        h('path', { d: 'M5 10h8.5a5 5 0 0 1 0 10H11', strokeWidth: 1.7, strokeLinecap: 'round' }),
+      )
+    }
+
+    /** 重做：向右的回环箭头。 */
+    function IconRedo(props) {
+      const size = (props && props.size) || 15
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' },
+        h('path', { d: 'M14.5 5.5 19 10l-4.5 4.5', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        h('path', { d: 'M19 10h-8.5a5 5 0 0 0 0 10H13', strokeWidth: 1.7, strokeLinecap: 'round' }),
       )
     }
 
@@ -980,6 +1083,8 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [look, setLook] = useState(null)
       const [size, setSize] = useState(15)
       const [paletteId, setPaletteId] = useState('fresh')
+      const [customPalette, setCustomPalette] = useState(() => loadCustomPalette())
+      const [paletteOpen, setPaletteOpen] = useState(false)
       const [copied, setCopied] = useState('')
       const [loaded, setLoaded] = useState(false)
       const [saving, setSaving] = useState(false)
@@ -1028,7 +1133,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const skipSaveUntil = useRef(0)
 
       const templates = useMemo(() => templateList(), [])
-      const palettes = useMemo(() => paletteList(), [])
+      const palettes = useMemo(() => paletteList(customPalette), [customPalette])
       const decorations = useMemo(() => decorationList(), [])
 
       /** 记录一步历史（600ms 内的连续输入合并成一步）。 */
@@ -1132,11 +1237,18 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             if (typeof state.doc?.markdown === 'string' && state.doc.markdown !== '') setMarkdown(state.doc.markdown)
             if (typeof prefs.size === 'number' && prefs.size >= 12 && prefs.size <= 20) setSize(prefs.size)
             if (typeof prefs.palette === 'string' && prefs.palette) setPaletteId(prefs.palette)
-            if (typeof prefs.template === 'string' && prefs.template) {
-              const tpl = templateList().find((item) => item.id === prefs.template)
-              if (tpl) setLook(tpl)
+            // 默认外观用「可爱风」：新用户一进来就看到成品，比空白页有说服力
+            const savedTemplate = typeof prefs.template === 'string' && prefs.template ? prefs.template : 'cute'
+            const tpl = templateList().find((item) => item.id === savedTemplate)
+            if (tpl) {
+              setLook(tpl)
+              const hasDraft = typeof state.doc?.markdown === 'string' && state.doc.markdown.trim() !== ''
+              if (!hasDraft && !prefs.template) {
+                setMarkdown(templateMarkdown(tpl))
+                setOnboarded(true)
+              }
             }
-            setOnboarded(prefs.onboarded === true)
+            setOnboarded(prefs.onboarded === true || (!prefs.template && !!tpl))
           }
           setLoaded(true)
         })
@@ -1159,8 +1271,8 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       }, [markdown, look, size, paletteId, onboarded, loaded])
 
       const themeObj = useMemo(
-        () => buildTheme({ themeId: 'morandi', size, paletteId, template: look }),
-        [size, paletteId, look],
+        () => buildTheme({ themeId: 'morandi', size, paletteId, template: look, customPalette }),
+        [size, paletteId, look, customPalette],
       )
 
       const rendered = useMemo(() => renderArticle(markdown, themeObj), [markdown, themeObj])
@@ -1321,6 +1433,39 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         } catch {
           flash(currentLang() === 'zh' ? '复制失败，请手动选中文稿' : 'Copy failed')
         }
+      }
+
+      /** 改第 index 个自定义颜色（十六进制由调用方保证合法）。 */
+      const updateCustomColor = (index, value) => {
+        const color = parseColor(value)
+        if (!color) return
+        const next = customPalette.slice()
+        next[index] = color
+        setCustomPalette(next)
+        saveCustomPalette(next)
+        setPaletteId('custom')
+      }
+
+      const addCustomColor = () => {
+        if (customPalette.length >= 6) return
+        const next = customPalette.concat(['#c9c9c9'])
+        setCustomPalette(next)
+        saveCustomPalette(next)
+        setPaletteId('custom')
+      }
+
+      const removeCustomColor = (index) => {
+        if (customPalette.length <= 2) return
+        const next = customPalette.filter((_, i) => i !== index)
+        setCustomPalette(next)
+        saveCustomPalette(next)
+      }
+
+      const resetCustomPalette = () => {
+        const next = PALETTE_DEFAULT.slice()
+        setCustomPalette(next)
+        saveCustomPalette(next)
+        setPaletteId('custom')
       }
 
       const removeStyle = (id) => {
@@ -1663,19 +1808,22 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             t('palette'),
             h(Select, {
               value: paletteId,
-              onChange: (value) => setPaletteId(value),
+              onChange: (value) => {
+                setPaletteId(value)
+                if (value === 'custom') setPaletteOpen(true)
+              },
               options: palettes.map((item) => ({ value: item.id, label: item.name })),
             }),
           ),
           h(
             'button',
-            { type: 'button', className: 'wt-btn', onClick: undo, disabled: past.current.length === 0, title: t('undoHint') },
-            '↶',
+            { type: 'button', className: 'wt-btn wt-btn-icon', onClick: undo, disabled: past.current.length === 0, title: t('undoHint') },
+            h(IconUndo),
           ),
           h(
             'button',
-            { type: 'button', className: 'wt-btn', onClick: redo, disabled: future.current.length === 0, title: t('redoHint') },
-            '↷',
+            { type: 'button', className: 'wt-btn wt-btn-icon', onClick: redo, disabled: future.current.length === 0, title: t('redoHint') },
+            h(IconRedo),
           ),
           h(
             'button',
@@ -1771,6 +1919,68 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                   h('button', { type: 'button', className: 'wt-btn', onClick: () => setProfileView(null) }, t('close')),
                 ),
                 h('pre', { className: 'wt-modal-body' }, profileView),
+              ),
+            )
+          : null,
+
+        paletteOpen
+          ? h(
+              'div',
+              { className: 'wt-palette-pop' },
+              h(
+                'div',
+                { className: 'wt-palette-head' },
+                h('span', { className: 'wt-palette-title' }, t('customPalette')),
+                h('div', { className: 'wt-spacer' }),
+                h('button', { type: 'button', className: 'wt-btn', onClick: resetCustomPalette }, t('reset')),
+                h('button', { type: 'button', className: 'wt-btn', onClick: () => setPaletteOpen(false) }, t('close')),
+              ),
+              h('div', { className: 'wt-palette-hint' }, t('customPaletteHint')),
+              h(
+                'div',
+                { className: 'wt-palette-list' },
+                customPalette.map((color, index) =>
+                  h(
+                    'div',
+                    { className: 'wt-palette-slot', key: `${index}-${color}` },
+                    h('input', {
+                      type: 'color',
+                      className: 'wt-color',
+                      value: color,
+                      onChange: (event) => updateCustomColor(index, event.target.value),
+                      'aria-label': `color ${index + 1}`,
+                    }),
+                    h('input', {
+                      className: 'wt-input wt-hex',
+                      defaultValue: color,
+                      key: `hex-${index}-${color}`,
+                      onBlur: (event) => {
+                        const parsed = parseColor(event.target.value)
+                        if (parsed) updateCustomColor(index, parsed)
+                        else event.target.value = color
+                      },
+                      onKeyDown: (event) => {
+                        if (event.key === 'Enter') event.target.blur()
+                      },
+                      placeholder: '#rrggbb / rgb(…)',
+                    }),
+                    customPalette.length > 2
+                      ? h(
+                          'button',
+                          { type: 'button', className: 'wt-color-del', onClick: () => removeCustomColor(index), title: t('remove') },
+                          '×',
+                        )
+                      : null,
+                  ),
+                ),
+                customPalette.length < 6
+                  ? h('button', { type: 'button', className: 'wt-color-add', onClick: addCustomColor }, '＋')
+                  : null,
+              ),
+              h(
+                'div',
+                { className: 'wt-palette-preview' },
+                customPalette.map((color) => h('span', { key: color, style: { background: color } })),
               ),
             )
           : null,
