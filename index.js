@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path'
 export const name = 'dsh-wechat-typeset'
 
 /** 与 package.json 对齐，只用于 /health 自证。 */
-const VERSION = '0.12.1'
+const VERSION = '0.13.0'
 
 const ROUTE_PATH = '/dsh-wechat-typeset'
 const BODY_LIMIT = 4 * 1024 * 1024
