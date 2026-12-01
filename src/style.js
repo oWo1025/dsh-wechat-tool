@@ -1,0 +1,180 @@
+/**
+ * 文风分析内核（纯函数、零依赖）。
+ *
+ * 只做「可解释」的统计：句长、段长、人称、转折词、标点密度、开头结尾习惯。
+ * 不调模型、不做语义判断——这些数字是给 Agent 的约束，不是"AI 评价你的文笔"。
+ *
+ * 由 dev/build.py 注入 client.js 的 /* @@STYLE@@ *\/ 标记处。
+ */
+
+/** 常用转折/口语连接词：命中说明作者的习惯用语。 */
+var STYLE_MARKERS = [
+  '但是', '不过', '其实', '所以', '因此', '然而', '而且', '并且',
+  '说白了', '换句话说', '也就是说', '意思是', '本质上', '归根结底',
+  '总之', '总的来说', '换句话说', '反过来', '另外', '顺便',
+  '我觉着', '我觉得', '我认为', '你看', '你想', '你会发现',
+  '先说结论', '先说结论', '举个例子', '比如', '例如', '像',
+]
+
+/** 切句：中文句末标点 + 换行。 */
+function splitSentences(text) {
+  return String(text || '')
+    .split(/\n+/)
+    .flatMap(function (line) { return line.split(/(?<=[。！？!?；;…])/g) })
+    .map(function (x) { return x.trim() })
+    .filter(function (x) { return x.length > 1 })
+}
+
+function splitParagraphs(text) {
+  return String(text || '')
+    .split(/\n{2,}/)
+    .map(function (x) { return x.trim() })
+    .filter(function (x) { return x.length > 0 })
+}
+
+function countMatches(text, re) {
+  var m = String(text || '').match(re)
+  return m ? m.length : 0
+}
+
+function stddev(values) {
+  if (!values.length) return 0
+  var mean = values.reduce(function (a, b) { return a + b }, 0) / values.length
+  var v = values.reduce(function (a, b) { return a + (b - mean) * (b - mean) }, 0) / values.length
+  return Math.sqrt(v)
+}
+
+/** 抽 3 段最有代表性的原文（长度接近中位数、且不是标题行）。 */
+function pickSamples(paragraphs) {
+  var body = paragraphs.filter(function (p) { return !/^#{1,6}\s/.test(p) && p.length >= 40 })
+  if (!body.length) body = paragraphs
+  var lens = body.map(function (p) { return p.length }).sort(function (a, b) { return a - b })
+  var median = lens[Math.floor(lens.length / 2)] || 0
+  return body
+    .slice()
+    .sort(function (a, b) { return Math.abs(a.length - median) - Math.abs(b.length - median) })
+    .slice(0, 3)
+    .map(function (p) { return p.slice(0, 220) })
+}
+
+/**
+ * @param {string} text 一篇或多篇样本的合并文本
+ * @returns 可读的风格指纹
+ */
+function analyzeStyle(text) {
+  var src = String(text || '')
+  var sentences = splitSentences(src)
+  var paragraphs = splitParagraphs(src)
+  var local = { text: src, sentences: sentences, paragraphs: paragraphs }
+
+  var sentLens = sentences.map(function (s) { return s.length })
+  var paraLens = paragraphs.map(function (p) { return p.length })
+  var avgSentence = sentLens.length ? sentLens.reduce(function (a, b) { return a + b }, 0) / sentLens.length : 0
+  var avgParagraph = paraLens.length ? paraLens.reduce(function (a, b) { return a + b }, 0) / paraLens.length : 0
+
+  var shortCount = sentLens.filter(function (n) { return n <= 15 }).length
+  var longCount = sentLens.filter(function (n) { return n >= 45 }).length
+
+  var pronouns = {}
+  ;[['我', /我(?!们)/g], ['我们', /我们/g], ['你', /你(?!们)/g], ['你们', /你们/g], ['咱们', /咱们/g]].forEach(function (pair) {
+    pronouns[pair[0]] = countMatches(src, pair[1])
+  })
+
+  var markers = []
+  var seen = {}
+  STYLE_MARKERS.forEach(function (word) {
+    if (seen[word]) return
+    seen[word] = true
+    var n = countMatches(src, new RegExp(word, 'g'))
+    if (n > 0) markers.push({ word: word, count: n })
+  })
+  markers.sort(function (a, b) { return b.count - a.count })
+
+  var punct = {
+    exclaim: countMatches(src, /[！!]/g),
+    question: countMatches(src, /[？?]/g),
+    dash: countMatches(src, /——|--/g),
+    ellipsis: countMatches(src, /…{1,2}|\.{3}/g),
+    paren: countMatches(src, /（[^）]*）|\([^)]*\)/g),
+  }
+
+  var firstPara = paragraphs[0] || ''
+  var lastPara = paragraphs[paragraphs.length - 1] || ''
+  var opener = {
+    question: /[？?]/.test(firstPara),
+    number: /^\d|[一二三四五六七八九十]、/.test(firstPara),
+    quote: /^[>「“"]/.test(firstPara),
+  }
+  var ending = {
+    action: /(试试|行动|下一步|今天|明天|立刻|现在就去|做一遍|练一下)/.test(lastPara),
+    question: /[？?]/.test(lastPara),
+  }
+
+  return {
+    chars: src.length,
+    sentences: sentences.length,
+    paragraphs: paragraphs.length,
+    avgSentence: Math.round(avgSentence * 10) / 10,
+    avgParagraph: Math.round(avgParagraph),
+    sentenceSd: Math.round(stddev(sentLens) * 10) / 10,
+    shortRatio: sentLens.length ? Math.round((shortCount / sentLens.length) * 100) : 0,
+    longRatio: sentLens.length ? Math.round((longCount / sentLens.length) * 100) : 0,
+    pronounce: pronouns,
+    markers: markers.slice(0, 10),
+    punct: punct,
+    opener: opener,
+    ending: ending,
+    samples: pickSamples(paragraphs),
+  }
+}
+
+/** 把指纹翻译成给 Agent 的硬约束（人话，不是指标表）。 */
+function styleRules(profile) {
+  var s = profile.stats || profile
+  var rules = []
+  rules.push('句长：平均 ' + s.avgSentence + ' 字，短句（≤15 字）占 ' + s.shortRatio + '%，长句（≥45 字）占 ' + s.longRatio + '%——按这个比例写，别整篇都是长句。')
+  rules.push('段落：平均 ' + s.avgParagraph + ' 字一段，段长要有起伏（当前样本标准差 ' + s.sentenceSd + '）。')
+  var p = s.pronounce || {}
+  var pronounBits = []
+  ;['我', '我们', '你', '咱们'].forEach(function (k) {
+    if (p[k] > 0) pronounBits.push(k + ' ×' + p[k])
+  })
+  if (pronounBits.length) rules.push('人称：' + pronounBits.join('、') + '（保持同样的说话对象）。')
+  if (s.markers && s.markers.length) {
+    rules.push('惯用连接词：' + s.markers.slice(0, 6).map(function (m) { return m.word }).join('、') + '——自然地用，别硬塞。')
+  }
+  if (s.punct) {
+    rules.push('标点密度：感叹号 ' + s.punct.exclaim + ' 处 / 问号 ' + s.punct.question + ' 处 / 破折号 ' + s.punct.dash + ' 处——不要突然变得更激昂。')
+  }
+  rules.push('开头：' + (s.opener && s.opener.question ? '用提问开场' : s.opener && s.opener.number ? '用数字或序号开场' : '直接给结论开场') + '。')
+  rules.push('结尾：' + (s.ending && s.ending.action ? '落在一个具体动作上' : '收在一句判断上') + '。')
+  return rules
+}
+
+/** 组装改写 prompt：约束 + 样本 + 目标正文。 */
+function buildStylePrompt(profile, target) {
+  var rules = styleRules(profile)
+  var samples = (profile.stats && profile.stats.samples) || profile.samples || []
+  var lines = []
+  lines.push('下面这段是要改写的正文。请只改语气和节奏，事实、数据、结构、观点一律不动。')
+  lines.push('')
+  lines.push('## 必须遵守的写作习惯（来自我过去的文章统计）')
+  rules.forEach(function (rule, i) { lines.push((i + 1) + '. ' + rule) })
+  lines.push('')
+  if (samples.length) {
+    lines.push('## 我写过的原文（只学语气，不要照抄内容）')
+    samples.forEach(function (sample, i) {
+      lines.push('--- 样本 ' + (i + 1) + ' ---')
+      lines.push(sample)
+      lines.push('')
+    })
+  }
+  lines.push('## 待改写的正文')
+  lines.push(String(target || '').trim())
+  lines.push('')
+  lines.push('## 输出要求')
+  lines.push('- 直接给改写后的全文，不要解释改了什么；')
+  lines.push('- 保留原有的标题层级、列表、引用、代码块；')
+  lines.push('- 不要新增事实，不要删除论点。')
+  return lines.join('\n')
+}

@@ -2367,6 +2367,188 @@ window.__ModuleLoader__.load({
       }
     })()
 
+/**
+ * 文风分析内核（纯函数、零依赖）。
+ *
+ * 只做「可解释」的统计：句长、段长、人称、转折词、标点密度、开头结尾习惯。
+ * 不调模型、不做语义判断——这些数字是给 Agent 的约束，不是"AI 评价你的文笔"。
+ *
+ * 由 dev/build.py 注入 client.js 的 /* @@STYLE@@ *\/ 标记处。
+ */
+
+/** 常用转折/口语连接词：命中说明作者的习惯用语。 */
+var STYLE_MARKERS = [
+  '但是', '不过', '其实', '所以', '因此', '然而', '而且', '并且',
+  '说白了', '换句话说', '也就是说', '意思是', '本质上', '归根结底',
+  '总之', '总的来说', '换句话说', '反过来', '另外', '顺便',
+  '我觉着', '我觉得', '我认为', '你看', '你想', '你会发现',
+  '先说结论', '先说结论', '举个例子', '比如', '例如', '像',
+]
+
+/** 切句：中文句末标点 + 换行。 */
+function splitSentences(text) {
+  return String(text || '')
+    .split(/\n+/)
+    .flatMap(function (line) { return line.split(/(?<=[。！？!?；;…])/g) })
+    .map(function (x) { return x.trim() })
+    .filter(function (x) { return x.length > 1 })
+}
+
+function splitParagraphs(text) {
+  return String(text || '')
+    .split(/\n{2,}/)
+    .map(function (x) { return x.trim() })
+    .filter(function (x) { return x.length > 0 })
+}
+
+function countMatches(text, re) {
+  var m = String(text || '').match(re)
+  return m ? m.length : 0
+}
+
+function stddev(values) {
+  if (!values.length) return 0
+  var mean = values.reduce(function (a, b) { return a + b }, 0) / values.length
+  var v = values.reduce(function (a, b) { return a + (b - mean) * (b - mean) }, 0) / values.length
+  return Math.sqrt(v)
+}
+
+/** 抽 3 段最有代表性的原文（长度接近中位数、且不是标题行）。 */
+function pickSamples(paragraphs) {
+  var body = paragraphs.filter(function (p) { return !/^#{1,6}\s/.test(p) && p.length >= 40 })
+  if (!body.length) body = paragraphs
+  var lens = body.map(function (p) { return p.length }).sort(function (a, b) { return a - b })
+  var median = lens[Math.floor(lens.length / 2)] || 0
+  return body
+    .slice()
+    .sort(function (a, b) { return Math.abs(a.length - median) - Math.abs(b.length - median) })
+    .slice(0, 3)
+    .map(function (p) { return p.slice(0, 220) })
+}
+
+/**
+ * @param {string} text 一篇或多篇样本的合并文本
+ * @returns 可读的风格指纹
+ */
+function analyzeStyle(text) {
+  var src = String(text || '')
+  var sentences = splitSentences(src)
+  var paragraphs = splitParagraphs(src)
+  var local = { text: src, sentences: sentences, paragraphs: paragraphs }
+
+  var sentLens = sentences.map(function (s) { return s.length })
+  var paraLens = paragraphs.map(function (p) { return p.length })
+  var avgSentence = sentLens.length ? sentLens.reduce(function (a, b) { return a + b }, 0) / sentLens.length : 0
+  var avgParagraph = paraLens.length ? paraLens.reduce(function (a, b) { return a + b }, 0) / paraLens.length : 0
+
+  var shortCount = sentLens.filter(function (n) { return n <= 15 }).length
+  var longCount = sentLens.filter(function (n) { return n >= 45 }).length
+
+  var pronouns = {}
+  ;[['我', /我(?!们)/g], ['我们', /我们/g], ['你', /你(?!们)/g], ['你们', /你们/g], ['咱们', /咱们/g]].forEach(function (pair) {
+    pronouns[pair[0]] = countMatches(src, pair[1])
+  })
+
+  var markers = []
+  var seen = {}
+  STYLE_MARKERS.forEach(function (word) {
+    if (seen[word]) return
+    seen[word] = true
+    var n = countMatches(src, new RegExp(word, 'g'))
+    if (n > 0) markers.push({ word: word, count: n })
+  })
+  markers.sort(function (a, b) { return b.count - a.count })
+
+  var punct = {
+    exclaim: countMatches(src, /[！!]/g),
+    question: countMatches(src, /[？?]/g),
+    dash: countMatches(src, /——|--/g),
+    ellipsis: countMatches(src, /…{1,2}|\.{3}/g),
+    paren: countMatches(src, /（[^）]*）|\([^)]*\)/g),
+  }
+
+  var firstPara = paragraphs[0] || ''
+  var lastPara = paragraphs[paragraphs.length - 1] || ''
+  var opener = {
+    question: /[？?]/.test(firstPara),
+    number: /^\d|[一二三四五六七八九十]、/.test(firstPara),
+    quote: /^[>「“"]/.test(firstPara),
+  }
+  var ending = {
+    action: /(试试|行动|下一步|今天|明天|立刻|现在就去|做一遍|练一下)/.test(lastPara),
+    question: /[？?]/.test(lastPara),
+  }
+
+  return {
+    chars: src.length,
+    sentences: sentences.length,
+    paragraphs: paragraphs.length,
+    avgSentence: Math.round(avgSentence * 10) / 10,
+    avgParagraph: Math.round(avgParagraph),
+    sentenceSd: Math.round(stddev(sentLens) * 10) / 10,
+    shortRatio: sentLens.length ? Math.round((shortCount / sentLens.length) * 100) : 0,
+    longRatio: sentLens.length ? Math.round((longCount / sentLens.length) * 100) : 0,
+    pronounce: pronouns,
+    markers: markers.slice(0, 10),
+    punct: punct,
+    opener: opener,
+    ending: ending,
+    samples: pickSamples(paragraphs),
+  }
+}
+
+/** 把指纹翻译成给 Agent 的硬约束（人话，不是指标表）。 */
+function styleRules(profile) {
+  var s = profile.stats || profile
+  var rules = []
+  rules.push('句长：平均 ' + s.avgSentence + ' 字，短句（≤15 字）占 ' + s.shortRatio + '%，长句（≥45 字）占 ' + s.longRatio + '%——按这个比例写，别整篇都是长句。')
+  rules.push('段落：平均 ' + s.avgParagraph + ' 字一段，段长要有起伏（当前样本标准差 ' + s.sentenceSd + '）。')
+  var p = s.pronounce || {}
+  var pronounBits = []
+  ;['我', '我们', '你', '咱们'].forEach(function (k) {
+    if (p[k] > 0) pronounBits.push(k + ' ×' + p[k])
+  })
+  if (pronounBits.length) rules.push('人称：' + pronounBits.join('、') + '（保持同样的说话对象）。')
+  if (s.markers && s.markers.length) {
+    rules.push('惯用连接词：' + s.markers.slice(0, 6).map(function (m) { return m.word }).join('、') + '——自然地用，别硬塞。')
+  }
+  if (s.punct) {
+    rules.push('标点密度：感叹号 ' + s.punct.exclaim + ' 处 / 问号 ' + s.punct.question + ' 处 / 破折号 ' + s.punct.dash + ' 处——不要突然变得更激昂。')
+  }
+  rules.push('开头：' + (s.opener && s.opener.question ? '用提问开场' : s.opener && s.opener.number ? '用数字或序号开场' : '直接给结论开场') + '。')
+  rules.push('结尾：' + (s.ending && s.ending.action ? '落在一个具体动作上' : '收在一句判断上') + '。')
+  return rules
+}
+
+/** 组装改写 prompt：约束 + 样本 + 目标正文。 */
+function buildStylePrompt(profile, target) {
+  var rules = styleRules(profile)
+  var samples = (profile.stats && profile.stats.samples) || profile.samples || []
+  var lines = []
+  lines.push('下面这段是要改写的正文。请只改语气和节奏，事实、数据、结构、观点一律不动。')
+  lines.push('')
+  lines.push('## 必须遵守的写作习惯（来自我过去的文章统计）')
+  rules.forEach(function (rule, i) { lines.push((i + 1) + '. ' + rule) })
+  lines.push('')
+  if (samples.length) {
+    lines.push('## 我写过的原文（只学语气，不要照抄内容）')
+    samples.forEach(function (sample, i) {
+      lines.push('--- 样本 ' + (i + 1) + ' ---')
+      lines.push(sample)
+      lines.push('')
+    })
+  }
+  lines.push('## 待改写的正文')
+  lines.push(String(target || '').trim())
+  lines.push('')
+  lines.push('## 输出要求')
+  lines.push('- 直接给改写后的全文，不要解释改了什么；')
+  lines.push('- 保留原有的标题层级、列表、引用、代码块；')
+  lines.push('- 不要新增事实，不要删除论点。')
+  return lines.join('\n')
+}
+
+
     const NS = 'dsh-wechat-typeset'
     const ROUTE = '/dsh-wechat-typeset'
     const PANEL_ID = 'dsh-wechat-typeset'
@@ -2553,6 +2735,15 @@ window.__ModuleLoader__.load({
         decoDivider: '分割线（自动补两侧线）',
         elementsLib: '元素库',
         locate: '定位',
+        style: '文风',
+        styleTitle: '文风指纹',
+        styleLearn: '学一篇样本',
+        styleHint: '导入 1–5 篇你写过的文章（.md / .txt），只统计可解释的指标：句长、段长、人称、惯用词、标点密度、开头结尾习惯。生成改写指令后复制，粘到对话里让 Agent 按这个语气改。',
+        styleEmpty: '还没有档案。先导入一两篇你自己写的文章。',
+        styleUse: '生成改写指令',
+        styleSentences: '句',
+        styleAvg: '平均',
+        styleChars: '字/句',
         syncOn: '同步滚动：开',
         syncOff: '同步滚动：关',
         templateDefault: '默认外观',
@@ -2633,6 +2824,15 @@ window.__ModuleLoader__.load({
         decoDivider: 'Divider (auto side lines)',
         elementsLib: 'Elements',
         locate: 'Locate',
+        style: 'Voice',
+        styleTitle: 'Voice fingerprint',
+        styleLearn: 'Learn a sample',
+        styleHint: 'Import 1–5 articles you wrote (.md / .txt). Only explainable metrics are measured: sentence and paragraph length, pronouns, habitual words, punctuation density, opening and closing habits.',
+        styleEmpty: 'No profile yet. Import one or two of your own articles.',
+        styleUse: 'Build rewrite prompt',
+        styleSentences: 'sentences',
+        styleAvg: 'avg',
+        styleChars: 'chars/sentence',
         syncOn: 'Sync scroll: on',
         syncOff: 'Sync scroll: off',
         templateDefault: 'Default look',
@@ -2752,6 +2952,17 @@ window.__ModuleLoader__.load({
       return th
     }
 
+    /** 预览前的最小清洗：去掉脚本、内联网页、事件属性与 javascript: 链接。 */
+    function sanitizeHtml(html) {
+      let out = String(html || '')
+      out = out.replace(/<script[\s\S]*?<\/script>/gi, '')
+      out = out.replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
+      out = out.replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+      out = out.replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      out = out.replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '$1="#"')
+      return out
+    }
+
     function renderArticle(markdown, theme) {
       try {
         const html = vendor.render.render(markdown || '', theme, {})
@@ -2762,7 +2973,7 @@ window.__ModuleLoader__.load({
         } catch {
           issues = []
         }
-        return { html, issues, error: '' }
+        return { html: sanitizeHtml(html), issues, error: '' }
       } catch (error) {
         return { html: '', issues: [], error: error instanceof Error ? error.message : String(error) }
       }
@@ -2909,6 +3120,27 @@ window.__ModuleLoader__.load({
     /** 宿主 layout 服务：用来把面板关掉、回到对话。 */
     let layoutApi = null
 
+    /** 文风档案：存在 localStorage（和 vendor 的自定义装饰同一处），可随备份导出。 */
+    const STYLE_KEY = 'dsh-wechat-typeset.styles.v1'
+
+    function loadStyles() {
+      try {
+        const raw = window.localStorage ? window.localStorage.getItem(STYLE_KEY) : null
+        const list = raw ? JSON.parse(raw) : []
+        return Array.isArray(list) ? list : []
+      } catch {
+        return []
+      }
+    }
+
+    function saveStyles(list) {
+      try {
+        if (window.localStorage) window.localStorage.setItem(STYLE_KEY, JSON.stringify(list.slice(0, 20)))
+      } catch {
+        /* 存不下就算了，不阻断 */
+      }
+    }
+
     /** 消息按钮与工作台之间的内存事件总线（同页模块，不依赖宿主）。 */
     const bus = {
       listeners: new Set(),
@@ -3040,6 +3272,21 @@ border:1px solid var(--wt-line);border-radius:12px;box-shadow:0 14px 36px -16px 
 .wt-ai-locate{flex:none;height:22px;padding:0 8px;border-radius:6px;border:1px solid var(--wt-line);background:transparent;
 color:var(--wt-ink);font-size:11.5px;cursor:pointer}
 .wt-ai-locate:hover{border-color:var(--wt-accent);color:var(--wt-accent)}
+.wt-style-pop{position:absolute;right:12px;top:48px;z-index:7;width:min(560px,calc(100% - 24px));background:var(--wt-surface);
+border:1px solid var(--wt-line);border-radius:12px;box-shadow:0 16px 40px -18px rgba(0,0,0,.32);padding:12px 14px}
+.wt-style-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.wt-style-title{font-size:13px;font-weight:650}
+.wt-style-hint{font-size:11.5px;color:var(--wt-muted);line-height:1.65;margin-bottom:10px}
+.wt-style-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--wt-border);font-size:12.5px}
+.wt-style-row:first-of-type{border-top:0}
+.wt-style-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.wt-style-meta span{font-size:11px;color:var(--wt-muted)}
+.wt-style-use{flex:none;height:24px;padding:0 9px;border-radius:6px;border:1px solid var(--wt-line);background:transparent;
+color:var(--wt-ink);font-size:11.5px;cursor:pointer}
+.wt-style-use:hover{border-color:var(--wt-accent);color:var(--wt-accent)}
+.wt-style-del{flex:none;border:0;background:transparent;color:var(--wt-muted);cursor:pointer;font-size:13px;line-height:1;padding:2px 4px;border-radius:4px}
+.wt-style-del:hover{color:var(--dsw-alias-state-error,#f04438)}
+.wt-style-empty{font-size:12px;color:var(--wt-muted);padding:8px 0}
 .wt-custom-deco{display:inline-flex;align-items:center;gap:2px}
 .wt-deco-del{border:0;background:transparent;color:var(--wt-muted);cursor:pointer;font-size:12px;line-height:1;padding:2px 3px;border-radius:4px}
 .wt-deco-del:hover{color:var(--dsw-alias-state-error,#f04438)}
@@ -3142,6 +3389,9 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [notice, setNotice] = useState('')
       const [syncScroll, setSyncScroll] = useState(true)
       const [aiOpen, setAiOpen] = useState(false)
+      const [styleOpen, setStyleOpen] = useState(false)
+      const [styles, setStyles] = useState(() => loadStyles())
+      const styleInput = useRef(null)
       const previewRef = useRef(null)
       const syncing = useRef(false)
       const taRef = useRef(null)
@@ -3336,6 +3586,54 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         setOnboarded(true)
       }
 
+      /** 学一篇（或多篇）样本：合并分析，存成一份档案。 */
+      const learnStyle = (files) => {
+        const list = Array.from(files || [])
+        if (!list.length) return
+        let pending = list.length
+        const texts = []
+        list.forEach((file, index) => {
+          const reader = new FileReader()
+          reader.onload = () => {
+            texts[index] = String(reader.result || '')
+            pending -= 1
+            if (pending > 0) return
+            const joined = texts.filter(Boolean).join('\n\n')
+            if (!joined.trim()) return
+            const name = list[0].name.replace(/\.(md|markdown|txt|html?)$/i, '').slice(0, 24) || '档案'
+            const profile = {
+              id: 's' + Date.now().toString(36),
+              name,
+              createdAt: Date.now(),
+              samples: list.length,
+              stats: analyzeStyle(joined),
+            }
+            const next = [profile, ...styles].slice(0, 12)
+            setStyles(next)
+            saveStyles(next)
+            flash(currentLang() === 'zh' ? `已学习「${name}」` : `Learned “${name}”`)
+          }
+          reader.readAsText(file, 'utf-8')
+        })
+      }
+
+      /** 用某份档案生成改写 prompt，复制到剪贴板（面板拿不到 composer，复制最稳）。 */
+      const useStyle = async (profile) => {
+        const prompt = buildStylePrompt(profile, markdown)
+        try {
+          if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(prompt)
+          flash(currentLang() === 'zh' ? '改写指令已复制，粘到对话里让 Agent 改' : 'Prompt copied — paste it into the chat')
+        } catch {
+          flash(currentLang() === 'zh' ? '复制失败，请手动选中文稿' : 'Copy failed')
+        }
+      }
+
+      const removeStyle = (id) => {
+        const next = styles.filter((item) => item.id !== id)
+        setStyles(next)
+        saveStyles(next)
+      }
+
       const onCopy = async () => {
         if (!rendered.html) return
         // ≥8 MB 先确认：粘贴后微信还会重写 DOM，体积会再涨，不能贴着 10 MB 才提醒
@@ -3485,6 +3783,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           prefs: { template: look ? look.id : '', size, palette: paletteId, onboarded },
           doc: { markdown },
           customDecorations: safeCustomList(),
+          styleProfiles: styles,
         }
         try {
           const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
@@ -3515,6 +3814,11 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             if (typeof prefs.template === 'string' && prefs.template) {
               const tpl = templateList().find((item) => item.id === prefs.template)
               if (tpl) setLook(tpl)
+            }
+            if (Array.isArray(data.styleProfiles)) {
+              const restored = data.styleProfiles.filter((item) => item && item.id && item.stats).slice(0, 12)
+              setStyles(restored)
+              saveStyles(restored)
             }
             if (Array.isArray(data.customDecorations)) {
               try {
@@ -3673,10 +3977,54 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             { type: 'button', className: 'wt-btn wt-btn-primary', onClick: onCopy, disabled: !rendered.html },
             copied === 'copied' ? t('copied') : copied === 'copyFailed' ? t('copyFailed') : t('copy'),
           ),
+          h('button', { type: 'button', className: 'wt-btn', onClick: () => setStyleOpen((v) => !v) }, t('style')),
           h('button', { type: 'button', className: 'wt-btn', onClick: () => setMenuOpen((v) => !v) }, t('more')),
           h('button', { type: 'button', className: 'wt-btn', onClick: () => setHelpOpen((v) => !v), title: t('help') }, '?'),
           h('button', { type: 'button', className: 'wt-btn', onClick: () => closePanel(), title: t('closeHint') }, t('close')),
         ),
+
+        styleOpen
+          ? h(
+              'div',
+              { className: 'wt-style-pop' },
+              h(
+                'div',
+                { className: 'wt-style-head' },
+                h('span', { className: 'wt-style-title' }, t('styleTitle')),
+                h('div', { className: 'wt-spacer' }),
+                h('button', { type: 'button', className: 'wt-btn', onClick: () => styleInput.current?.click() }, t('styleLearn')),
+              ),
+              h('div', { className: 'wt-style-hint' }, t('styleHint')),
+              h('input', {
+                ref: styleInput,
+                type: 'file',
+                multiple: true,
+                accept: '.md,.markdown,.txt',
+                className: 'wt-sr',
+                onChange: (event) => learnStyle(event.target.files),
+              }),
+              styles.length
+                ? styles.map((profile) =>
+                    h(
+                      'div',
+                      { className: 'wt-style-row', key: profile.id },
+                      h(
+                        'div',
+                        { className: 'wt-style-meta' },
+                        h('b', null, profile.name),
+                        h(
+                          'span',
+                          null,
+                          `${profile.stats.sentences} ${t('styleSentences')} · ${t('styleAvg')} ${profile.stats.avgSentence} ${t('styleChars')}`,
+                        ),
+                      ),
+                      h('button', { type: 'button', className: 'wt-style-use', onClick: () => useStyle(profile) }, t('styleUse')),
+                      h('button', { type: 'button', className: 'wt-style-del', onClick: () => removeStyle(profile.id), title: t('remove') }, '×'),
+                    ),
+                  )
+                : h('div', { className: 'wt-style-empty' }, t('styleEmpty')),
+            )
+          : null,
 
         menuOpen
           ? h(

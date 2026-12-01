@@ -19,6 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHELL = os.path.join(ROOT, "src", "shell.js")
 OUT = os.path.join(ROOT, "client.js")
 MARKER = "      /* @@VENDOR@@ */"
+STYLE_MARKER = "    /* @@STYLE@@ */"
 # 顺序有依赖：themes 先定义，markdown → render → checker，decorations / templates 供 render 与 UI 使用。
 VENDOR = ["themes.js", "markdown.js", "decorations.js", "render.js", "checker.js", "templates.js"]
 
@@ -39,6 +40,8 @@ def main():
         # 前置分号：上一段以 `const x = {}` 结尾时，紧跟 `(function…` 会被解析成函数调用
         parts.append(f"      /* ---- vendor/{name} ---- */\n;\n{code}")
 
+    style_src = open(os.path.join(ROOT, "src", "style.js"), encoding="utf-8").read()
+    shell = shell.replace(STYLE_MARKER, style_src)
     client = shell.replace(MARKER, "\n".join(parts))
 
     assert "window.__ModuleLoader__.load(" in client
