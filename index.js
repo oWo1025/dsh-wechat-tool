@@ -3,7 +3,7 @@
  *
  * 职责只有两件（P1）：
  *   1. 持有偏好与草稿（$DSH_HOME/wechat-typeset/state.json）；
- *   2. 用 ctx.webServer 注册 /dsh-wechat-typeset/* 路由，给浏览器半区读、存。
+ *   2. 用 ctx.webServer 注册 /dsh-wechat-tool/* 路由，给浏览器半区读、存。
  *
  * 排版本身全在浏览器半区：它只用字符串处理，不需要宿主参与。
  * 设计约束：本文件不 import 任何 @deepseek-ai/* 包，只用 Node 内置模块，
@@ -26,7 +26,7 @@ const BODY_LIMIT = 4 * 1024 * 1024
 /** 取一个可用的日志对象；拿不到就退回 console。 */
 function makeLogger(ctx) {
   try {
-    const logger = typeof ctx.logger === 'function' ? ctx.logger('dsh-wechat-typeset') : undefined
+    const logger = typeof ctx.logger === 'function' ? ctx.logger('dsh-wechat-tool') : undefined
     if (logger && typeof logger.info === 'function') return logger
   } catch {
     /* 忽略：日志能力不该影响插件 */
@@ -208,7 +208,7 @@ export function apply(ctx, rawConfig) {
         lastClient = { version: 'unknown', stage: '', error: 'bad-payload', at: Date.now() }
       }
       log.info?.(
-        `[dsh-wechat-typeset] 浏览器半区报到：${lastClient.version} stage=${lastClient.stage}` +
+        `[dsh-wechat-tool] 浏览器半区报到：${lastClient.version} stage=${lastClient.stage}` +
           (lastClient.error ? ` error=${lastClient.error}` : ''),
       )
       sendJson(res, 200, { ok: true, value: lastClient })
@@ -314,7 +314,7 @@ export function apply(ctx, rawConfig) {
           handler: (req, res) =>
             handleRequest(req, res).catch((error) => {
               log.warn?.(
-                '[dsh-wechat-typeset] 请求处理失败：',
+                '[dsh-wechat-tool] 请求处理失败：',
                 error instanceof Error ? error.message : String(error),
               )
               try {
@@ -324,9 +324,9 @@ export function apply(ctx, rawConfig) {
               }
             }),
         }),
-      'dsh-wechat-typeset.route',
+      'dsh-wechat-tool.route',
     )
   })
 
-  log.info?.(`[dsh-wechat-typeset] 状态文件：${file}`)
+  log.info?.(`[dsh-wechat-tool] 状态文件：${file}`)
 }

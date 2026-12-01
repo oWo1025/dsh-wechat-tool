@@ -3517,7 +3517,7 @@ function buildStylePrompt(profile, target) {
           try {
             fn(payload)
           } catch (error) {
-            console.error('[dsh-wechat-typeset] 总线回调失败：', error)
+            console.error('[dsh-wechat-tool] 总线回调失败：', error)
           }
         }
       },
@@ -3529,7 +3529,7 @@ function buildStylePrompt(profile, target) {
           return true
         }
       } catch (error) {
-        console.error('[dsh-wechat-typeset] 关闭面板失败：', error)
+        console.error('[dsh-wechat-tool] 关闭面板失败：', error)
       }
       return false
     }
@@ -4268,7 +4268,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           setLinkUrl('')
           flash(zh ? `已读入 ${text.length} 字` : `Imported ${text.length} chars`)
         } catch (error) {
-          console.error('[dsh-wechat-typeset] 读取链接失败：', error)
+          console.error('[dsh-wechat-tool] 读取链接失败：', error)
           flash(zh ? '读取失败' : 'Fetch failed')
         }
       }
@@ -4483,7 +4483,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           setOnboarded(true)
           flash(currentLang() === 'zh' ? `已读入 ${text.length} 字` : `Imported ${text.length} chars`)
         } catch (error) {
-          console.error('[dsh-wechat-typeset] 读剪贴板失败：', error)
+          console.error('[dsh-wechat-tool] 读剪贴板失败：', error)
           flash(currentLang() === 'zh' ? '读剪贴板被拒绝' : 'Clipboard read denied')
         }
       }
@@ -4515,7 +4515,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                 const lined = custom.addLines ? custom.addLines(svg, notes, {}) : svg
                 if (typeof lined === 'string' && lined) svg = lined
               } catch (error) {
-                console.error('[dsh-wechat-typeset] 分割线处理失败：', error)
+                console.error('[dsh-wechat-tool] 分割线处理失败：', error)
               }
             }
             const problem = typeof custom.validate === 'function' ? custom.validate(svg) : null
@@ -4547,7 +4547,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             setCustomDecos(safeCustomList())
             insertSnippet({ md: inlineMode ? `:deco[${id}]:` : `\n::: deco ${id}\n:::\n`, inline: inlineMode })
           } catch (error) {
-            console.error('[dsh-wechat-typeset] 自定义 SVG 失败：', error)
+            console.error('[dsh-wechat-tool] 自定义 SVG 失败：', error)
             flash(currentLang() === 'zh' ? '这个 SVG 处理失败' : 'Could not process this SVG')
           }
         }
@@ -4559,7 +4559,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           vendor.decorations?.custom?.remove?.(id)
           setCustomDecos(safeCustomList())
         } catch (error) {
-          console.error('[dsh-wechat-typeset] 删除自定义装饰失败：', error)
+          console.error('[dsh-wechat-tool] 删除自定义装饰失败：', error)
         }
       }
 
@@ -4586,7 +4586,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           a.remove()
           setTimeout(() => URL.revokeObjectURL(url), 4000)
         } catch (error) {
-          console.error('[dsh-wechat-typeset] 导出失败：', error)
+          console.error('[dsh-wechat-tool] 导出失败：', error)
         }
         setPop('')
       }
@@ -4647,7 +4647,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             }
             setOnboarded(true)
           } catch (error) {
-            console.error('[dsh-wechat-typeset] 导入失败：', error)
+            console.error('[dsh-wechat-tool] 导入失败：', error)
             flash(currentLang() === 'zh' ? '备份文件无法解析' : 'Backup file is not valid JSON')
           }
         }
@@ -4669,7 +4669,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           a.remove()
           setTimeout(() => URL.revokeObjectURL(url), 4000)
         } catch (error) {
-          console.error('[dsh-wechat-typeset] 导出 HTML 失败：', error)
+          console.error('[dsh-wechat-tool] 导出 HTML 失败：', error)
         }
         setPop('')
       }
@@ -5632,7 +5632,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       }
 
       componentDidCatch(error, info) {
-        console.error('[dsh-wechat-typeset] 渲染失败：', error, info)
+        console.error('[dsh-wechat-tool] 渲染失败：', error, info)
       }
 
       render() {
@@ -6130,7 +6130,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             }),
           })
         } catch (error) {
-          console.error('[dsh-wechat-typeset] 写入失败：', error)
+          console.error('[dsh-wechat-tool] 写入失败：', error)
         }
         bus.emit({ markdown, draftId: next.activeId })
       }
@@ -6139,7 +6139,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         try {
           if (layoutApi && typeof layoutApi.selectPanel === 'function') layoutApi.selectPanel(PANEL_ID)
         } catch (error) {
-          console.error('[dsh-wechat-typeset] 打开工作台失败：', error)
+          console.error('[dsh-wechat-tool] 打开工作台失败：', error)
         }
       }
 
@@ -6307,12 +6307,12 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             return true
           } catch (error) {
             failure = failure || `${label}: ${(error && error.message) || error}`
-            console.error(`[dsh-wechat-typeset] ${label} 失败：`, error)
+            console.error(`[dsh-wechat-tool] ${label} 失败：`, error)
             return false
           }
         }
 
-        console.info('[dsh-wechat-typeset] apply', CLIENT_BUILD)
+        console.info('[dsh-wechat-tool] apply', CLIENT_BUILD)
 
         step('locale', () => {
           if (ctx.locale && typeof ctx.locale.register === 'function') {
@@ -6327,7 +6327,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             try {
               return ctx.slots.register(options, component)
             } catch (error) {
-              console.error(`[dsh-wechat-typeset] 注册 ${name} 失败：`, error)
+              console.error(`[dsh-wechat-tool] 注册 ${name} 失败：`, error)
               return () => {}
             }
           }
@@ -6387,23 +6387,23 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           const check = (attempt) => {
             const ok = hasEntry('sidebar.panellist', PANEL_ID)
             if (!ok) {
-              console.warn(`[dsh-wechat-typeset] 侧边栏行未挂上，第 ${attempt} 次补注册`)
+              console.warn(`[dsh-wechat-tool] 侧边栏行未挂上，第 ${attempt} 次补注册`)
               try {
                 ctx.slots.register(
                   { name: 'sidebar.panellist', id: PANEL_ID, order: 6, label: () => (currentLang() === 'zh' ? '公众号助手' : 'WeChat Assistant'), locale: NS },
                   (owner) => h(PanelIcon, { size: (owner && owner.size) || 16 }),
                 )
               } catch (error) {
-                console.error('[dsh-wechat-typeset] 补注册失败：', error)
+                console.error('[dsh-wechat-tool] 补注册失败：', error)
               }
             }
             if (attempt < 3) setTimeout(() => check(attempt + 1), 1500)
           }
           setTimeout(() => check(1), 800)
         })
-        if (!layoutApi) console.warn('[dsh-wechat-typeset] 没有 layout 服务，关闭按钮会失效')
+        if (!layoutApi) console.warn('[dsh-wechat-tool] 没有 layout 服务，关闭按钮会失效')
 
-        console.info('[dsh-wechat-typeset] registered', failure ? `（有失败：${failure}）` : 'ok')
+        console.info('[dsh-wechat-tool] registered', failure ? `（有失败：${failure}）` : 'ok')
         report(failure ? 'apply-partial' : 'apply', failure)
       },
     }
