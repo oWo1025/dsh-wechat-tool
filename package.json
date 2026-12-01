@@ -7,16 +7,14 @@
   "license": "MIT",
   "author": "oWo1025",
   "keywords": [
-    "deepseek",
-    "deepseek-harness",
     "dsh",
     "dsh-plugin",
+    "deepseek-harness",
     "wechat",
-    "公众号",
-    "typeset",
     "markdown",
-    "inline-style",
-    "clipboard"
+    "typesetting",
+    "公众号",
+    "排版"
   ],
   "exports": {
     ".": "./index.js",
@@ -53,5 +51,21 @@
         "@deepseek-ai/dsh-client-ui-layout"
       ]
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oWo1025/dsh-wechat-tool.git"
+  },
+  "homepage": "https://github.com/oWo1025/dsh-wechat-tool#readme",
+  "bugs": {
+    "url": "https://github.com/oWo1025/dsh-wechat-tool/issues"
+  },
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.1-0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   }
 }
