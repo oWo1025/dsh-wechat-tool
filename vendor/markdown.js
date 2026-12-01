@@ -255,6 +255,17 @@
           });
         } else if (decl.indexOf('divider') === 0) {
           blocks.push({ line: _ln, type: 'divider', style: decl.split(/\s+/)[1] || 'line' });
+        } else if (decl.indexOf('chapter') === 0) {
+          // ::: chapter 01 | PART 01 | 标题文字
+          // 与原文一致：巨号数字 + 右上小标签 + 负上边距贴上去的标题 + 胶囊下划线
+          var chParts = decl.slice(7).split('|');
+          blocks.push({
+            line: _ln,
+            type: 'chapter',
+            value: (chParts[0] || '01').trim(),
+            label: (chParts[1] || '').trim(),
+            title: (chParts[2] || '').trim()
+          });
         } else if (decl.indexOf('num') === 0) {
           // ::: num 01            —— 巨型序号（92px 斜体，仿爆款排版）
           // ::: num 01 ONE DESK   —— 数字后接一段说明会渲染成旁边的小标签

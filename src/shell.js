@@ -154,6 +154,7 @@ window.__ModuleLoader__.load({
         group: '结构',
         items: [
           { name: '巨型序号', md: '\n::: num 01\n:::\n' },
+        { name: '章节头', md: '\n::: chapter 01 | PART 01 | 章节标题\n:::\n' },
         { name: '细线分割', md: '\n---\n' },
           { name: '粗线分割', md: '\n::: divider bold\n:::\n' },
           { name: '短横分割', md: '\n::: divider short\n:::\n' },

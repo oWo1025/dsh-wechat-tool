@@ -276,6 +276,46 @@
       case 'p':
         curFs = fsOf(th.p);
         return '<p style="' + pStyle + (boxColor || '') + '">' + renderInline(b.inline, th) + '</p>';
+      // 章节头：巨号数字 + PART 小标签 + 标题 + 胶囊下划线（照原文实测参数）
+      case 'chapter': {
+        var chBase = (th.palette && th.palette[3]) || th.colors.line || '#dab196';
+        var chAccent = (th.palette && th.palette[0]) || th.colors.main || '#c9643e';
+        var chWrap = 'margin:56px 0 30px;';
+        var chLine = 'margin:0 0 0 -3px;line-height:0.82;height:70px;white-space:nowrap;overflow:hidden;';
+        var chBig = 'font-size:92px;line-height:0.82;font-weight:900;font-style:italic;letter-spacing:-3px;' +
+          'color:' + chBase + ';font-family:Helvetica,Arial,sans-serif;';
+        var chLabel = 'font-size:11px;font-weight:800;letter-spacing:3px;color:' + chAccent +
+          ';margin-left:14px;vertical-align:30px;';
+        var chTitleWrap = 'margin:-20px 0 0 10px;';
+        var chTitle = 'margin:0;font-size:23px;font-weight:900;color:' + (th.colors.title || th.colors.main) +
+          ';line-height:1.4;';
+
+        // 下划线：72×6 胶囊，底色 + 左侧圆头强调色 + 一排 1.5px 宽的 rect 做渐变过渡
+        var w = 72, h = 6, step = 1.5, segs = '', total = 0;
+        for (var x = 6; x < w - 6; x += step) {
+          var op = Math.max(0.06, 0.99 - (x / w) * 1.35);
+          segs += '<rect x="' + x + '" y="0" width="' + step + '" height="' + h + '" fill="' + chAccent +
+            '" fill-opacity="' + op.toFixed(3) + '" shape-rendering="crispEdges"></rect>';
+          total += 1;
+        }
+        var underline = '<section style="margin-top:12px;line-height:0;">' +
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 6" width="72" height="6" ' +
+          'style="display:inline-block;overflow:visible;">' +
+          '<rect x="0" y="0" width="72" height="6" rx="3" fill="' + chBase + '"></rect>' +
+          '<rect x="0" y="0" width="6" height="6" rx="3" fill="' + chAccent + '"></rect>' +
+          segs +
+          '</svg></section>';
+
+        return '<section style="' + chWrap + '"><p style="' + chLine + '">' +
+          '<span style="' + chBig + '">' + esc(String(b.value || '01')) + '</span>' +
+          (b.label ? '<span style="' + chLabel + '">' + esc(String(b.label)) + '</span>' : '') +
+          '</p>' +
+          '<section style="' + chTitleWrap + '">' +
+          (b.title ? '<p style="' + chTitle + '">' + esc(String(b.title)) + '</p>' : '') +
+          underline +
+          '</section></section>';
+      }
+
       // 巨型序号：92px 斜体 + 负字距，右侧可挂一行小标签（仿爆款排版）
       case 'num': {
         var numColor = (th.palette && th.palette[3]) || th.colors.line || th.colors.sub;
