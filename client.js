@@ -1,0 +1,4140 @@
+/**
+ * 公众号排版 —— 浏览器半区。
+ *
+ * 这段代码不是被 import 的，而是被 DSH 的客户端模块加载器当成脚本文本取走、在页面里执行。约定：
+ *   1. 调用 window.__ModuleLoader__.load({ id, factory })
+ *   2. id 必须等于 package.json 里的包名
+ *   3. factory(require) 里用 require('react') 拿 React（宿主模块表提供，不要自己装）
+ *
+ * 它做三件事：
+ *   - 在左侧栏注册一行「公众号排版」（槽位 sidebar.panellist）
+ *   - 在 main 插槽注册整页工作台（点那一行由宿主切换过去）
+ *   - 把 Markdown 渲染成「全内联样式」的 HTML，再用富文本剪贴板交给微信编辑器
+ *
+ * 渲染内核（markdown / render / themes / checker / decorations / templates）移植自项目本体的
+ * 零依赖模块，在下面的 vendor 闭包里以「沙箱 window」运行，不污染全局。
+ */
+
+window.__ModuleLoader__.load({
+  id: 'dsh-wechat-typeset',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const { useEffect, useMemo, useRef, useState } = React
+
+    // ---------------------------------------------------------------- 渲染内核
+    /**
+     * vendor 只往传入的对象上「写」导出（`global.WeXxx = …`），从不读它，
+     * 所以传一个空对象就够；`document` / `setTimeout` 这些裸名字仍然解析到真实全局。
+     */
+    const vendor = (function () {
+      const window = {}
+      /* ---- vendor/themes.js ---- */
+;
+/* ==========================================================
+ * themes.js —— 主题系统（基础色 + 派生 + 模板）
+ *
+ * 设计：每个主题只定义 11 个基础变量，其余色值由代码派生，
+ * 样式统一走带占位符的模板。这样「自定义色板」只需要改几个色值，
+ * 整套排版会自动跟着变。
+ *
+ * 微信硬约束：
+ *   1. 只能用内联 style，class 会被删除
+ *   2. 不能有 position / float / animation / @media / 伪元素
+ *   3. 边距用 px；字体只能写系统字体族
+ *   4. style 属性用双引号包裹，字体名必须用单引号，否则截断属性
+ * ========================================================== */
+(function (global) {
+  'use strict';
+
+  var SYS_FONT = "-apple-system,BlinkMacSystemFont,'Helvetica Neue','PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif";
+  var MONO_FONT = "Menlo,Consolas,'Courier New','PingFang SC','Microsoft YaHei',monospace";
+
+  /* ---------- 颜色工具 ---------- */
+  function hex2rgb(h) {
+    h = String(h).replace('#', '');
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  }
+  function rgb2hex(r, g, b) {
+    function c(n) { n = Math.max(0, Math.min(255, Math.round(n))); return (n < 16 ? '0' : '') + n.toString(16); }
+    return '#' + c(r) + c(g) + c(b);
+  }
+  // ratio=0 返回 a，=1 返回 b
+  function mix(a, b, ratio) {
+    var x = hex2rgb(a), y = hex2rgb(b);
+    return rgb2hex(x[0] + (y[0] - x[0]) * ratio, x[1] + (y[1] - x[1]) * ratio, x[2] + (y[2] - x[2]) * ratio);
+  }
+  function luma(h) {
+    var c = hex2rgb(h);
+    return (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
+  }
+
+  /* ---------- 由基础变量派生全部色值 ---------- */
+  function derive(base) {
+    var dark = luma(base.codeBg) < 0.5;
+    return {
+      main: base.main,
+      mainSoft: mix(base.main, '#ffffff', 0.55),
+      text: base.text,
+      textStrong: mix(base.text, '#000000', 0.22),
+      textSub: base.textSub,
+      line: base.line,
+      bgSoft: base.bgSoft,
+      codeBg: base.codeBg,
+      codeText: dark ? mix('#ffffff', base.codeBg, 0.14) : mix('#000000', base.codeBg, 0.14),
+      codeMute: dark ? mix(base.codeBg, '#ffffff', 0.52) : mix(base.codeBg, '#000000', 0.45),
+      quoteText: mix(base.text, base.bgSoft, 0.42),
+      linkText: mix(base.main, '#000000', 0.18),
+      linkLine: mix(base.main, '#ffffff', 0.42),
+      markBg: mix(base.main, '#ffffff', 0.78),
+      markText: mix(base.main, '#000000', 0.38),
+      codeInBg: mix(base.bgSoft, base.main, 0.09),
+      codeInText: mix(base.main, '#000000', 0.32),
+      tip: base.tip, tipBg: mix(base.tip, '#ffffff', 0.89), tipText: mix(base.tip, '#000000', 0.38),
+      warn: base.warn, warnBg: mix(base.warn, '#ffffff', 0.89), warnText: mix(base.warn, '#000000', 0.38),
+      danger: base.danger, dangerBg: mix(base.danger, '#ffffff', 0.89), dangerText: mix(base.danger, '#000000', 0.38),
+      noteBg: mix(base.bgSoft, base.main, 0.06),
+      cardBg: luma(base.bgSoft) > 0.9 ? '#ffffff' : mix(base.bgSoft, '#ffffff', 0.5),
+      lh: base.lh, ls: base.ls
+    };
+  }
+
+  /* ---------- 样式模板（%XXX% 为占位符） ---------- */
+  function template() {
+    return {
+      page: 'font-size:15px;color:%TEXT%;line-height:%LH%;letter-spacing:%LS%px;word-break:break-word;font-family:' + SYS_FONT + ';',
+      p: 'margin:0 0 16px;font-size:15px;color:%TEXT%;line-height:%LH%;letter-spacing:%LS%px;text-align:justify;',
+      h2: 'margin:30px 0 14px;font-size:18px;font-weight:bold;color:%TEXT_STRONG%;line-height:1.5;border-left:4px solid %MAIN%;padding-left:10px;',
+      h3: 'margin:24px 0 12px;font-size:16px;font-weight:bold;color:%TEXT_STRONG%;line-height:1.5;border-left:3px solid %MAIN_SOFT%;padding-left:9px;',
+      h4: 'margin:20px 0 10px;font-size:15px;font-weight:bold;color:%TEXT_STRONG%;line-height:1.5;',
+      h5: 'margin:18px 0 10px;font-size:14px;font-weight:bold;color:%TEXT%;line-height:1.5;',
+      h6: 'margin:16px 0 8px;font-size:14px;font-weight:bold;color:%TEXT_SUB%;line-height:1.5;',
+      strong: 'font-weight:bold;color:%TEXT_STRONG%;',
+      em: 'font-style:italic;color:%QUOTE_TEXT%;',
+      del: 'text-decoration:line-through;color:%TEXT_SUB%;',
+      mark: 'background-color:%MARK_BG%;color:%MARK_TEXT%;padding:1px 3px;border-radius:2px;',
+      codeInline: 'background-color:%CODEIN_BG%;color:%CODEIN_TEXT%;padding:2px 5px;border-radius:3px;font-size:13px;font-family:' + MONO_FONT + ';',
+      link: 'color:%LINK_TEXT%;text-decoration:none;border-bottom:1px solid %LINK_LINE%;',
+      quote: 'margin:16px 0;padding:12px 14px;background-color:%BG_SOFT%;border-left:3px solid %MAIN_SOFT%;color:%QUOTE_TEXT%;font-size:14px;line-height:%LH%;',
+      quoteP: 'margin:0;font-size:14px;color:%QUOTE_TEXT%;line-height:%LH%;',
+      list: 'margin:14px 0;padding-left:22px;',
+      li: 'margin:6px 0;font-size:15px;color:%TEXT%;line-height:%LH%;',
+      codeBlock: 'margin:18px 0;padding:14px 16px;background-color:%CODE_BG%;border-radius:6px;color:%CODE_TEXT%;font-size:13px;line-height:1.7;font-family:' + MONO_FONT + ';white-space:pre-wrap;word-break:break-word;',
+      codeLang: 'display:block;margin:-4px 0 8px;font-size:11px;color:%CODE_MUTE%;letter-spacing:1px;font-family:' + MONO_FONT + ';',
+      table: 'width:100%;border-collapse:collapse;margin:18px 0;font-size:14px;',
+      th: 'padding:9px 10px;background-color:%BG_SOFT%;color:%TEXT_STRONG%;font-weight:bold;text-align:left;border:1px solid %LINE%;',
+      td: 'padding:9px 10px;color:%TEXT%;border:1px solid %LINE%;line-height:1.7;',
+      img: 'max-width:100%;height:auto;display:block;margin:0 auto;border-radius:6px;',
+      imgWrap: 'margin:18px 0;text-align:center;',
+      caption: 'margin:8px 0 0;font-size:13px;color:%TEXT_SUB%;text-align:center;line-height:1.6;',
+      box: {
+        tip: 'margin:18px 0;padding:13px 15px;background-color:%TIP_BG%;border-left:3px solid %TIP%;border-radius:4px;',
+        warn: 'margin:18px 0;padding:13px 15px;background-color:%WARN_BG%;border-left:3px solid %WARN%;border-radius:4px;',
+        danger: 'margin:18px 0;padding:13px 15px;background-color:%DANGER_BG%;border-left:3px solid %DANGER%;border-radius:4px;',
+        note: 'margin:18px 0;padding:13px 15px;background-color:%NOTE_BG%;border-left:3px solid %MAIN_SOFT%;border-radius:4px;',
+        card: 'margin:18px 0;padding:16px 18px;background-color:%CARD_BG%;border:1px solid %LINE%;border-radius:8px;',
+        center: 'margin:18px 0;text-align:center;'
+      },
+      boxText: {
+        tip: 'color:%TIP_TEXT%;', warn: 'color:%WARN_TEXT%;', danger: 'color:%DANGER_TEXT%;',
+        note: 'color:%QUOTE_TEXT%;', card: 'color:%TEXT%;', center: ''
+      },
+      decoWrap: 'margin:20px 0;text-align:center;line-height:0;font-size:0;',
+      decoWrapLeft: 'margin:20px 0;text-align:left;line-height:0;font-size:0;',
+      decoWrapRight: 'margin:20px 0;text-align:right;line-height:0;font-size:0;',
+      // 行内装饰：跟着文字走，不独占一行（用于标题前、段首、列表项里）
+      decoInline: 'display:inline-block;vertical-align:middle;margin:0 4px;',
+      // 行内字号/位置（em 相对父级字号，跟着标题或正文一起缩放）
+      // sup/sub 用 font-size 缩小后再给 vertical-align 一个长度：
+      //   长度的 em 按「元素自身字号」算（= 0.72 × 父级），0.55em ≈ 父级 0.4em，上标位置才对
+      inlineSz: {
+        big: 'font-size:1.15em;',
+        small: 'font-size:0.85em;',
+        sup: 'font-size:0.72em;vertical-align:0.55em;',
+        sub: 'font-size:0.72em;vertical-align:-0.2em;'
+      },
+      // 序号标记：用纯内联 CSS 画底色，不依赖 SVG <text>（微信里 SVG 文字渲染不可靠）
+      // vertical-align 不写在这里 —— 序号盒是固定 22px，而周围文字字号会变
+      // （标题 18px / 正文 15px），要视觉居中，序号需要上移的像素数随字号变化，
+      // 所以由 render.js 按当前块字号算出 px 值再拼进去（见 badgeAv()）。
+      badge: 'display:inline-block;box-sizing:border-box;text-align:center;font-weight:bold;white-space:nowrap;margin:0 5px 0 0;font-family:' + SYS_FONT + ';',
+      badgeCircle: 'border-radius:50%;background-color:%MAIN%;color:#ffffff;',
+      badgeSoft: 'border-radius:50%;background-color:%MAIN_SOFT%;color:%MAIN%;',
+      badgeOutline: 'border-radius:50%;border:1px solid %MAIN%;background-color:transparent;color:%MAIN%;',
+      badgeSquare: 'border-radius:3px;background-color:%MAIN%;color:#ffffff;',
+      badgeTag: 'border-radius:9px;background-color:%MAIN_SOFT%;color:%MAIN%;padding:2px 8px;',
+      badgePlain: 'color:%MAIN%;',
+      divider: {
+        line: 'margin:26px 0;height:1px;line-height:0;font-size:0;border-top:1px solid %LINE%;',
+        bold: 'margin:26px 0;height:2px;line-height:0;font-size:0;border-top:2px solid %MAIN_SOFT%;',
+        dashed: 'margin:26px 0;height:1px;line-height:0;font-size:0;border-top:1px dashed %MAIN_SOFT%;',
+        short: 'margin:26px auto;width:56px;height:2px;line-height:0;font-size:0;background-color:%MAIN%;'
+      }
+    };
+  }
+
+  /* ---------- 预设主题：只定义 11 个基础量 ---------- */
+  var PRESETS = {
+    morandi: {
+      id: 'morandi', name: '莫兰迪·雅',
+      base: { main: '#7d8c85', text: '#3f4a54', textSub: '#8b949a', line: '#e4e1db', bgSoft: '#faf8f5', codeBg: '#383c42', tip: '#7d8c85', warn: '#d5ab6d', danger: '#cb8d86', lh: 1.8, ls: 0.4 }
+    },
+    ink: {
+      id: 'ink', name: '极简·墨',
+      base: { main: '#2b2b2b', text: '#2b2b2b', textSub: '#8a8a8a', line: '#e6e6e6', bgSoft: '#f7f7f7', codeBg: '#1f1f1f', tip: '#2b2b2b', warn: '#8a8a8a', danger: '#5a5a5a', lh: 1.8, ls: 0.3 },
+      // 极简主题：标题改用下边框，不用竖条
+      override: {
+        h2: 'margin:30px 0 14px;font-size:19px;font-weight:bold;color:%TEXT_STRONG%;line-height:1.5;padding-bottom:8px;border-bottom:1px solid %LINE%;',
+        h3: 'margin:24px 0 12px;font-size:16px;font-weight:bold;color:%TEXT_STRONG%;line-height:1.5;'
+      }
+    },
+    sand: {
+      id: 'sand', name: '暖砂·笺',
+      base: { main: '#b08968', text: '#4a4038', textSub: '#a2958a', line: '#e8ddcd', bgSoft: '#fdf9f3', codeBg: '#40382f', tip: '#b08968', warn: '#d9a441', danger: '#c47b6a', lh: 1.85, ls: 0.4 },
+      override: {
+        h2: 'margin:30px 0 14px;font-size:18px;font-weight:bold;color:%TEXT_STRONG%;line-height:1.5;padding:7px 12px;background-color:%BG_SOFT%;border-radius:4px;'
+      }
+    },
+    teal: {
+      id: 'teal', name: '松石·清',
+      base: { main: '#3f888f', text: '#35494d', textSub: '#7a9ba0', line: '#dce8e8', bgSoft: '#f4f9f9', codeBg: '#22403f', tip: '#3f888f', warn: '#cfa64f', danger: '#c4807a', lh: 1.8, ls: 0.4 },
+      override: {
+        h2: 'margin:30px 0 14px;font-size:18px;font-weight:bold;color:%TEXT_STRONG%;line-height:1.5;border-bottom:2px solid %MAIN%;display:inline-block;padding-bottom:5px;'
+      }
+    }
+  };
+
+  /* ---------- 序号配色方案（预设） ----------
+   * 给 :no[样式@色:文字]: 里的「色」用：
+   *   数字 n → 方案第 n 色（1 起）
+   *   #hex   → 直接指定
+   *   auto   → 同一块内按出现顺序轮转（每块从第 1 色重新开始）
+   * 不写 @ 时仍用主题主色，完全向后兼容。
+   */
+  var PALETTES = {
+    fresh: { id: 'fresh', name: '清新四色', colors: ['#e8865c', '#e0b34a', '#4f9e77', '#4f7fae'] },
+    vivid: { id: 'vivid', name: '鲜明六色', colors: ['#d9534f', '#d9962b', '#3d9e63', '#3d7fb8', '#8a5aa8', '#2f9c95'] },
+    candy: { id: 'candy', name: '糖果六色', colors: ['#f4917f', '#e8c86a', '#86c48f', '#7fb2dd', '#b795d1', '#6cc5bc'] },
+    deep: { id: 'deep', name: '浓色四色', colors: ['#b23a34', '#a9722a', '#2e7d5b', '#2f6690'] }
+  };
+
+  /* ---------- 用任意底色生成序号样式 ----------
+   * 微信只认写死的 hex，所以这里把 %MAIN% / %MAIN_SOFT% 换成指定颜色。
+   * 底色偏亮时自动改用深色文字（否则白字落在浅黄底上会看不见）。
+   */
+  function badgeStyle(style, hex) {
+    var t = template();
+    var key = 'badge' + style.charAt(0).toUpperCase() + style.slice(1);
+    var raw = t[key] || t.badgeCircle;
+    var onSolid = luma(hex) > 0.62 ? mix(hex, '#000000', 0.5) : '#ffffff'; // 实心 / 方块底上的文字
+    var fg = luma(hex) > 0.72 ? mix(hex, '#000000', 0.42) : hex;           // 描边 / 纯文字的色
+    return String(raw)
+      .replace(/%MAIN_SOFT%/g, mix(hex, '#ffffff', 0.55))
+      .replace(/color:%MAIN%/g, 'color:' + fg)
+      .replace(/%MAIN%/g, hex)
+      .replace(/color:#ffffff/g, 'color:' + onSolid);
+  }
+
+  /* ---------- 行内美化样式（颜色可指定） ----------
+   * 给 :color[色:文字]: / :bg[色:文字]: / :ul[色:文字]: / :tag[色:文字]: / :kv[标签|值]: 用。
+   * 和序号同理：微信只认写死的 hex，所以这里把颜色算好再输出完整 style。
+   * 底色一律用「淡底 + 同色深字」，避免出现浅黄底配白字这种看不见的组合。
+   */
+  function inlineStyle(kind, hex) {
+    var soft = mix(hex, '#ffffff', 0.78);       // 淡底
+    var softText = mix(hex, '#000000', 0.35);   // 淡底上的字
+    var onSolid = luma(hex) > 0.62 ? mix(hex, '#000000', 0.5) : '#ffffff';
+    switch (kind) {
+      // 彩色文字：颜色太浅（黄、浅绿）时压暗，否则在白色正文里看不清
+      case 'color': return 'color:' + (luma(hex) > 0.72 ? mix(hex, '#000000', 0.35) : hex) + ';';
+      case 'bg': return 'background-color:' + soft + ';color:' + softText + ';padding:1px 5px;border-radius:3px;';
+      case 'ul': return 'border-bottom:2px solid ' + hex + ';padding-bottom:1px;';
+      case 'tag': return 'display:inline-block;background-color:' + soft + ';color:' + softText +
+        ';border-radius:9px;padding:2px 9px;font-size:13px;line-height:1.5;margin:0 4px 0 0;';
+      case 'kvL': return 'display:inline-block;background-color:' + soft + ';color:' + softText +
+        ';border-radius:3px 0 0 3px;padding:2px 8px;font-size:13px;line-height:1.5;';
+      case 'kvR': return 'display:inline-block;background-color:' + hex + ';color:' + onSolid +
+        ';border-radius:0 3px 3px 0;padding:2px 8px;font-size:13px;line-height:1.5;';
+    }
+    return '';
+  }
+
+  /* ---------- 把占位符替换成实际色值 ---------- */
+  function fill(str, v) {
+    return String(str)
+      .replace(/%MAIN_SOFT%/g, v.mainSoft)
+      .replace(/%MAIN%/g, v.main)
+      .replace(/%TEXT_STRONG%/g, v.textStrong)
+      .replace(/%TEXT_SUB%/g, v.textSub)
+      .replace(/%TEXT%/g, v.text)
+      .replace(/%QUOTE_TEXT%/g, v.quoteText)
+      .replace(/%LINK_TEXT%/g, v.linkText)
+      .replace(/%LINK_LINE%/g, v.linkLine)
+      .replace(/%MARK_BG%/g, v.markBg)
+      .replace(/%MARK_TEXT%/g, v.markText)
+      .replace(/%CODEIN_BG%/g, v.codeInBg)
+      .replace(/%CODEIN_TEXT%/g, v.codeInText)
+      .replace(/%CODE_MUTE%/g, v.codeMute)
+      .replace(/%CODE_TEXT%/g, v.codeText)
+      .replace(/%CODE_BG%/g, v.codeBg)
+      .replace(/%BG_SOFT%/g, v.bgSoft)
+      .replace(/%CARD_BG%/g, v.cardBg)
+      .replace(/%NOTE_BG%/g, v.noteBg)
+      .replace(/%TIP_BG%/g, v.tipBg).replace(/%TIP_TEXT%/g, v.tipText).replace(/%TIP%/g, v.tip)
+      .replace(/%WARN_BG%/g, v.warnBg).replace(/%WARN_TEXT%/g, v.warnText).replace(/%WARN%/g, v.warn)
+      .replace(/%DANGER_BG%/g, v.dangerBg).replace(/%DANGER_TEXT%/g, v.dangerText).replace(/%DANGER%/g, v.danger)
+      .replace(/%LINE%/g, v.line)
+      .replace(/%LH%/g, v.lh)
+      .replace(/%LS%/g, v.ls);
+  }
+
+  function walk(obj, v) {
+    var out = {}, k;
+    for (k in obj) {
+      if (!Object.prototype.hasOwnProperty.call(obj, k)) continue;
+      out[k] = (typeof obj[k] === 'string') ? fill(obj[k], v) : walk(obj[k], v);
+    }
+    return out;
+  }
+
+  /* ---------- 生成完整主题 ---------- */
+  function resolve(base, override) {
+    var v = derive(base);
+    var th = walk(template(), v);
+    if (override) {
+      var k;
+      for (k in override) {
+        if (Object.prototype.hasOwnProperty.call(override, k)) th[k] = fill(override[k], v);
+      }
+    }
+    th.colors = { main: v.main, text: v.text, sub: v.textSub, line: v.line, bg: v.bgSoft };
+    th.vars = v;
+    return th;
+  }
+
+  /* ---------- 对外接口 ---------- */
+  var cache = {};
+  function get(id) {
+    if (cache[id]) return cache[id];
+    var p = PRESETS[id] || PRESETS.morandi;
+    cache[id] = resolve(p.base, p.override);
+    cache[id].id = p.id;
+    cache[id].name = p.name;
+    return cache[id];
+  }
+
+  // 自定义主题：传入 base 对象 + 可选 id / name，实时生成。
+  // 支持多个自定义主题（自定义1、自定义2…），各自有独立 id 与名称。
+  // override 可选：整篇模板的标题样式覆盖（写法同预设主题的 override，占位符 %MAIN% 等）。
+  function custom(base, id, name, override) {
+    var th = resolve(base, override || null);
+    th.id = id || 'custom';
+    th.name = name || '自定义';
+    return th;
+  }
+
+  function defaultBase() {
+    return JSON.parse(JSON.stringify(PRESETS.morandi.base));
+  }
+
+  global.WeThemes = {
+    order: ['morandi', 'ink', 'sand', 'teal'],
+    presets: PRESETS,
+    palettes: PALETTES,
+    paletteOrder: ['fresh', 'vivid', 'candy', 'deep'],
+    get: get,
+    custom: custom,
+    defaultBase: defaultBase,
+    resolve: resolve,
+    badgeStyle: badgeStyle,
+    inlineStyle: inlineStyle,
+    utils: { mix: mix, luma: luma, hex2rgb: hex2rgb, rgb2hex: rgb2hex }
+  };
+})(window);
+
+      /* ---- vendor/markdown.js ---- */
+;
+/* ==========================================================
+ * markdown.js —— 精简 Markdown 解析器（零依赖）
+ * 输出一个 block 数组（AST），再由 render.js 套内联样式渲染
+ * 只支持微信场景用得到的语法子集，不支持嵌套列表 / HTML 混排
+ * ========================================================== */
+(function (global) {
+  'use strict';
+
+  /* ---------- 行内解析 ---------- */
+
+  // :no[样式@色:数字]: 支持的样式。@色 可省略，省略时用主题主色（向后兼容）。
+  // 样式名写错时退回实心圆并把整串当数字，不静默吞掉。
+  var BADGE_STYLES = ['circle', 'soft', 'outline', 'square', 'tag', 'plain'];
+
+  // 行内美化标记：统一写法 :name[@色:内容]:
+  //   @色 可省略（跟随主题主色），也可以用 @1 / @auto 取「序号配色方案」
+  //   color 彩色文字 / bg 淡色底纹 / ul 彩色下划线 / tag 圆角标签
+  //   kv 标签·值对（写成 :kv[标签|值]:）
+  //   big 放大 / small 缩小 / sup 上标 / sub 下标
+  var COLOR_MARKS = { color: 1, bg: 1, ul: 1, tag: 1 };
+  var SIZE_MARKS = { big: 1, small: 1, sup: 1, sub: 1 };
+  var PLAIN_MARKS = { kv: 1 };
+
+  /* ---------- 行内标记的「括号配对」提取 ----------
+   * 旧实现是 /:name\[([^\]]*)\]:/，内容里的 [^\]]* 撞到第一个 ] 就停，
+   * 于是 :ul[@3::big[文字]:]: 外层只吃到「@3::big[文字」，内层标记被当字面量渲染。
+   * 现在改成配对扫描，内容里能嵌套**任意**其它行内标记（层数不限）：
+   *   :ul[@3::big[重点]:]:          放大 + 下划线
+   *   :bg[@1::ul[@2:文字]:]:         底纹 + 下划线 + 彩色
+   *   :big[:big[更大]:]:            连续两级 = 1.15²
+   * 兼容性关键：**只有「已知标记名 + [」才被当成嵌套整段跳过**，
+   * 内容里普通的方括号（:ul[数组 a[0]:]）不参与配对，旧写法不受影响。
+   * 返回 { name, body, len }（len 含结尾的 ']:'），不是完整标记则返回 null 回落成普通文本。
+   */
+  function isMarkName(nm) {
+    return nm === 'no' || nm === 'deco' || !!(COLOR_MARKS[nm] || SIZE_MARKS[nm] || PLAIN_MARKS[nm]);
+  }
+
+  // 在 s[start] === '[' 处找它配对的 ']'；找不到返回 -1
+  function findClose(s, start) {
+    var i = start + 1;
+    while (i < s.length) {
+      var ch = s.charAt(i);
+      if (ch === '\\') { i += 2; continue; }        // 转义字符不参与配对
+      if (ch === ']') return i;
+      if (ch === ':') {                              // 内层标记：整段跳过，它的 ] 不算我的
+        var inner = matchMark(s.slice(i));
+        if (inner && isMarkName(inner.name.toLowerCase())) { i += inner.len; continue; }
+      }
+      i++;
+    }
+    return -1;
+  }
+
+  function matchMark(rest) {
+    var m = /^:([a-zA-Z]+)\[/.exec(rest);
+    if (!m) return null;
+    var close = findClose(rest, m[0].length - 1);
+    if (close < 0 || rest.charAt(close + 1) !== ':') return null;
+    return { name: m[1], body: rest.slice(m[0].length, close), len: close + 2 };
+  }
+
+  // 找「最外层」的分隔符（:kv[标签|值]: 用，内层标记里的 | 不算）
+  function topLevelIndex(str, sep) {
+    var i = 0;
+    while (i < str.length) {
+      var ch = str.charAt(i);
+      if (ch === '\\') { i += 2; continue; }
+      if (ch === sep) return i;
+      if (ch === ':') {
+        var inner = matchMark(str.slice(i));
+        if (inner && isMarkName(inner.name.toLowerCase())) { i += inner.len; continue; }
+      }
+      i++;
+    }
+    return -1;
+  }
+
+  function parseInline(src) {
+    if (!src) return [];
+    var out = [];
+    var buf = '';
+    var i = 0;
+
+    function flush() {
+      if (buf) { out.push({ t: 'text', v: buf }); buf = ''; }
+    }
+
+    while (i < src.length) {
+      var c = src[i];
+      var rest = src.slice(i);
+      var m;
+
+      // 转义
+      if (c === '\\' && i + 1 < src.length) { buf += src[i + 1]; i += 2; continue; }
+
+      // 行内标记统一入口（括号配对，支持任意嵌套）
+      //   :deco[id]: 行内装饰 / :no[样式@色:文字]: 序号 / :color :bg :ul :tag :kv / :big :small :sup :sub
+      if (c === ':') {
+        var mk = matchMark(rest);
+        if (mk) {
+          var nm = mk.name.toLowerCase();
+
+          // ① 行内装饰 :deco[id]: —— 可以放在标题 / 段首 / 列表项里的任意位置
+          if (nm === 'deco') {
+            var did = mk.body.trim();
+            if (did) { flush(); out.push({ t: 'decoI', id: did }); i += mk.len; continue; }
+          }
+
+          // ② 行内序号 :no[circle:03]: —— 样式段可省略，省略时是实心圆
+          if (nm === 'no') {
+            var raw = mk.body.trim(), sty = 'circle', txt = raw, okBadge = true, col = '';
+            var ci = raw.indexOf(':');
+            if (ci > 0) {
+              var head = raw.slice(0, ci).trim();
+              txt = raw.slice(ci + 1).trim();
+              // 「样式@颜色」：@ 后可以是方案第 n 色（1 起）、#hex，或 auto（块内自动轮转）
+              var at = head.indexOf('@');
+              var s2 = (at > -1 ? head.slice(0, at) : head).trim().toLowerCase();
+              if (at > -1) col = head.slice(at + 1).trim();
+              if (s2 === '') s2 = 'circle';   // :no[@2:01]: 只给颜色不给样式
+              // 样式名认识才当标记处理；不认识就原样显示，方便用户发现写错
+              if (BADGE_STYLES.indexOf(s2) > -1) sty = s2;
+              else okBadge = false;
+            }
+            // txt 为空说明是 :no[]: / :no[cicle:]: 这类退化写法，回落成普通文本更好排查
+            if (okBadge && txt) { flush(); out.push({ t: 'badge', style: sty, v: txt, color: col }); i += mk.len; continue; }
+          }
+
+          // ③ 行内美化 / 字号位置（内容再递归解析，所以能互相嵌套）
+          if (COLOR_MARKS[nm] || SIZE_MARKS[nm] || PLAIN_MARKS[nm]) {
+            var mCol = '', bodyArg = mk.body;
+            var c2 = mk.body.indexOf(':');
+            if (c2 > -1) {
+              var head2 = mk.body.slice(0, c2).trim();
+              // 只有 @ / # 开头才当颜色，避免把「:tag[提示: 注意]:」这种正常文字吃掉
+              // @ 要去掉（render 里的 colorSpec 认的是 auto / 数字），# 要保留（认的是 #hex）
+              if (head2.charAt(0) === '@') { mCol = head2.slice(1); bodyArg = mk.body.slice(c2 + 1); }
+              else if (head2.charAt(0) === '#') { mCol = head2; bodyArg = mk.body.slice(c2 + 1); }
+            }
+            flush();
+            if (PLAIN_MARKS[nm]) {
+              var bar = topLevelIndex(bodyArg, '|');
+              var lab = bar > -1 ? bodyArg.slice(0, bar) : bodyArg;
+              var val = bar > -1 ? bodyArg.slice(bar + 1) : '';
+              out.push({ t: 'kv', color: mCol, l: parseInline(lab.trim()), v: parseInline(val.trim()) });
+            } else if (COLOR_MARKS[nm]) {
+              out.push({ t: 'icss', kind: nm, color: mCol, c: parseInline(bodyArg.trim()) });
+            } else {
+              out.push({ t: 'sz', mode: nm, c: parseInline(bodyArg.trim()) });
+            }
+            i += mk.len; continue;
+          }
+        }
+      }
+
+      // 行内代码 `code`
+      if (c === '`') {
+        m = /^(`+)([\s\S]*?)\1/.exec(rest);
+        if (m) { flush(); out.push({ t: 'code', v: m[2].replace(/^ | $/g, '') }); i += m[0].length; continue; }
+      }
+
+      // 图片 ![alt](src)
+      if (src.indexOf('![', i) === i) {
+        m = /^!\[([^\]]*)\]\(\s*([^)\s]*)/.exec(rest);
+        if (m) { flush(); out.push({ t: 'img', alt: m[1], src: m[2] }); i += m[0].length + (rest[m[0].length] === ')' ? 1 : 0); continue; }
+      }
+
+      // 链接 [text](href)
+      if (c === '[') {
+        m = /^\[([^\]]*)\]\(\s*([^)\s]*)/.exec(rest);
+        if (m) { flush(); out.push({ t: 'link', href: m[2], c: parseInline(m[1]) }); i += m[0].length + (rest[m[0].length] === ')' ? 1 : 0); continue; }
+      }
+
+      // 加粗 **x** / __x__
+      if (rest.indexOf('**') === 0 || rest.indexOf('__') === 0) {
+        var d = src.substr(i, 2);
+        var end = src.indexOf(d, i + 2);
+        if (end > i + 2) { flush(); out.push({ t: 'strong', c: parseInline(src.slice(i + 2, end)) }); i = end + 2; continue; }
+      }
+
+      // 删除线 ~~x~~
+      if (rest.indexOf('~~') === 0) {
+        var ed = src.indexOf('~~', i + 2);
+        if (ed > i + 2) { flush(); out.push({ t: 'del', c: parseInline(src.slice(i + 2, ed)) }); i = ed + 2; continue; }
+      }
+
+      // 高亮 ==x==
+      if (rest.indexOf('==') === 0) {
+        var eh = src.indexOf('==', i + 2);
+        if (eh > i + 2) { flush(); out.push({ t: 'mark', c: parseInline(src.slice(i + 2, eh)) }); i = eh + 2; continue; }
+      }
+
+      // 斜体 *x* / _x_
+      if (c === '*' || c === '_') {
+        var ee = src.indexOf(c, i + 1);
+        if (ee > i + 1 && /\S/.test(src.slice(i + 1, ee))) {
+          flush(); out.push({ t: 'em', c: parseInline(src.slice(i + 1, ee)) }); i = ee + 1; continue;
+        }
+      }
+
+      // 手动换行（行尾反斜杠）
+      if (c === '\\' && src[i + 1] === '\\') { flush(); out.push({ t: 'br' }); i += 2; continue; }
+
+      buf += c; i++;
+    }
+    flush();
+    return out;
+  }
+
+  /* ---------- 工具 ---------- */
+
+  function splitRow(line) {
+    var s = line.trim();
+    if (s.charAt(0) === '|') s = s.slice(1);
+    if (s.charAt(s.length - 1) === '|') s = s.slice(0, -1);
+    return s.split('|').map(function (x) { return x.trim(); });
+  }
+
+  function isTableSep(line) {
+    return /^\|?[\s:-]*-[\s:|-]*\|?$/.test(line.trim()) && line.indexOf('-') > -1;
+  }
+
+  /* ---------- 块级解析 ---------- */
+
+  function parse(src) {
+    var lines = String(src || '').replace(/\r\n?/g, '\n').split('\n');
+    var blocks = [];
+    var i = 0;
+
+    while (i < lines.length) {
+      var line = lines[i];
+      var t = line.trim();
+
+      if (!t) { i++; continue; }
+
+      // 记录本块在源文中的起始行（0 基），供「体检定位」跳回源码用
+      var _ln = i;
+
+      // 自定义容器 ::: tip / ::: deco star / ::: card
+      if (t.indexOf(':::') === 0) {
+        var decl = t.replace(/^:::\s*/, '').trim();
+        var body = [];
+        i++;
+        while (i < lines.length && lines[i].trim().indexOf(':::') !== 0) { body.push(lines[i]); i++; }
+        i++; // 跳过结束 :::
+
+        if (decl.indexOf('deco') === 0) {
+          var dp = decl.split(/\s+/);
+          // ::: deco star left  —— 第 3 段可选，控制块级对齐（默认居中）
+          var dpAl = (dp[2] || '').toLowerCase();
+          blocks.push({
+            line: _ln, type: 'deco', id: dp[1] || 'star',
+            align: ['left', 'right', 'center'].indexOf(dpAl) > -1 ? dpAl : 'center'
+          });
+        } else if (decl.indexOf('divider') === 0) {
+          blocks.push({ line: _ln, type: 'divider', style: decl.split(/\s+/)[1] || 'line' });
+        } else if (['tip', 'warn', 'danger', 'note', 'card', 'center'].indexOf(decl) > -1) {
+          blocks.push({ line: _ln, type: 'box', kind: decl, blocks: parse(body.join('\n')) });
+        } else {
+          blocks.push({ line: _ln, type: 'box', kind: 'card', blocks: parse(body.join('\n')) });
+        }
+        continue;
+      }
+
+      // 代码围栏 ```
+      if (t.indexOf('```') === 0) {
+        var lang = t.slice(3).trim();
+        var code = [];
+        i++;
+        while (i < lines.length && lines[i].trim().indexOf('```') !== 0) { code.push(lines[i]); i++; }
+        i++;
+        blocks.push({ line: _ln, type: 'code', lang: lang, text: code.join('\n') });
+        continue;
+      }
+
+      // 标题 # xxx
+      var mh = /^(#{1,6})\s+(.*)$/.exec(t);
+      if (mh) { blocks.push({ line: _ln, type: 'h', level: mh[1].length, inline: parseInline(mh[2]) }); i++; continue; }
+
+      // 分割线 --- *** ___
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) { blocks.push({ line: _ln, type: 'divider', style: 'line' }); i++; continue; }
+
+      // 引用 > xxx
+      if (t.charAt(0) === '>') {
+        var q = [];
+        while (i < lines.length && lines[i].trim().charAt(0) === '>') {
+          q.push(lines[i].trim().replace(/^>\s?/, ''));
+          i++;
+        }
+        blocks.push({ line: _ln, type: 'quote', blocks: parse(q.join('\n')) });
+        continue;
+      }
+
+      // 表格
+      if (t.charAt(0) === '|' && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+        var head = splitRow(lines[i]);
+        i += 2;
+        var rows = [];
+        while (i < lines.length && lines[i].trim().charAt(0) === '|') { rows.push(splitRow(lines[i])); i++; }
+        blocks.push({ line: _ln, type: 'table', head: head, rows: rows });
+        continue;
+      }
+
+      // 列表
+      var ml = /^([-*+]|\d+[.)])\s+(.*)$/.exec(t);
+      if (ml) {
+        var ordered = /\d/.test(ml[1]);
+        var start = ordered ? parseInt(ml[1], 10) : 1;
+        var items = [];
+        while (i < lines.length) {
+          var mm = /^([-*+]|\d+[.)])\s+(.*)$/.exec(lines[i].trim());
+          if (!mm) break;
+          var txt = mm[2];
+          var task = null;
+          var mt = /^\[( |x|X)\]\s*(.*)$/.exec(txt);
+          if (mt) { task = mt[1].toLowerCase() === 'x'; txt = mt[2]; }
+          items.push({ inline: parseInline(txt), task: task });
+          i++;
+        }
+        blocks.push({ line: _ln, type: 'list', ordered: ordered, start: start, items: items });
+        continue;
+      }
+
+      // 独占一行的图片
+      var mi = /^!\[([^\]]*)\]\(\s*([^)\s]*)\s*\)?\s*$/.exec(t);
+      if (mi) { blocks.push({ line: _ln, type: 'image', alt: mi[1], src: mi[2] }); i++; continue; }
+
+      // 段落（连续非空行合并）
+      var para = [];
+      while (i < lines.length && lines[i].trim() &&
+        !/^(#{1,6})\s/.test(lines[i].trim()) &&
+        !/^([-*+]|\d+[.)])\s/.test(lines[i].trim()) &&
+        !/^>/.test(lines[i].trim()) &&
+        !/^```/.test(lines[i].trim()) &&
+        !/^:::/.test(lines[i].trim()) &&
+        !/^(-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim())) {
+        para.push(lines[i].trim());
+        i++;
+      }
+      if (para.length) blocks.push({ line: _ln, type: 'p', inline: parseInline(para.join('\n')) });
+    }
+
+    return blocks;
+  }
+
+  /* ---------- HTML -> Markdown（粘贴富文本时降级转换） ---------- */
+
+  function htmlToMarkdown(html) {
+    var tpl = document.createElement('div');
+    tpl.innerHTML = html;
+
+    // 清理微信 / Word 噪声
+    var kill = tpl.querySelectorAll('script,style,link,meta,noscript');
+    for (var k = 0; k < kill.length; k++) kill[k].parentNode.removeChild(kill[k]);
+
+    function inline(node) {
+      var out = '';
+      node.childNodes.forEach(function (n) {
+        if (n.nodeType === 3) { out += n.nodeValue.replace(/\s+/g, ' '); return; }
+        if (n.nodeType !== 1) return;
+        var tag = n.tagName.toLowerCase();
+        var txt = inline(n);
+        if (tag === 'strong' || tag === 'b') out += '**' + txt + '**';
+        else if (tag === 'em' || tag === 'i') out += '*' + txt + '*';
+        else if (tag === 'del' || tag === 's') out += '~~' + txt + '~~';
+        else if (tag === 'code') out += '`' + txt + '`';
+        else if (tag === 'br') out += '\\\\\n';
+        else if (tag === 'a') out += '[' + txt + '](' + (n.getAttribute('href') || '') + ')';
+        else if (tag === 'img') out += '![' + (n.getAttribute('alt') || '') + '](' + (n.getAttribute('src') || '') + ')';
+        else out += txt;
+      });
+      return out;
+    }
+
+    var md = '';
+    Array.prototype.forEach.call(tpl.children, function (el) {
+      var tag = el.tagName.toLowerCase();
+      if (/^h[1-6]$/.test(tag)) {
+        md += new Array(parseInt(tag[1], 10) + 1).join('#') + ' ' + inline(el).trim() + '\n\n';
+      } else if (tag === 'p') {
+        var p = inline(el).trim();
+        if (p) md += p + '\n\n';
+      } else if (tag === 'blockquote') {
+        md += inline(el).trim().split('\n').map(function (l) { return '> ' + l; }).join('\n') + '\n\n';
+      } else if (tag === 'pre') {
+        var code = el.querySelector('code') || el;
+        md += '```\n' + code.textContent + '\n```\n\n';
+      } else if (tag === 'ul' || tag === 'ol') {
+        var idx = 1;
+        Array.prototype.forEach.call(el.children, function (li) {
+          if (li.tagName.toLowerCase() !== 'li') return;
+          var mark = tag === 'ul' ? '- ' : (idx++) + '. ';
+          md += mark + inline(li).trim() + '\n';
+        });
+        md += '\n';
+      } else if (tag === 'hr') {
+        md += '---\n\n';
+      } else if (tag === 'table') {
+        Array.prototype.forEach.call(el.querySelectorAll('tr'), function (tr, ri) {
+          var cells = [];
+          Array.prototype.forEach.call(tr.children, function (td) { cells.push(inline(td).trim()); });
+          md += '| ' + cells.join(' | ') + ' |\n';
+          if (ri === 0) md += '| ' + cells.map(function () { return '---'; }).join(' | ') + ' |\n';
+        });
+        md += '\n';
+      } else {
+        var txt2 = inline(el).trim();
+        if (txt2) md += txt2 + '\n\n';
+      }
+    });
+
+    return md.replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  }
+
+  global.WeMarkdown = { parse: parse, parseInline: parseInline, htmlToMarkdown: htmlToMarkdown };
+})(window);
+
+      /* ---- vendor/decorations.js ---- */
+;
+/* ==========================================================
+ * decorations.js —— 内联 SVG 装饰元素库
+ *
+ * 微信兼容硬约束：
+ *   1. 必须显式写 width / height 属性（只写 viewBox 在 iOS 上不显示）
+ *   2. 颜色必须写死成 hex，不能用 currentColor / CSS 变量
+ *   3. 不能用 <use xlink:href> 外部引用，不能用 CSS 动画
+ *   4. 所有元素必须是 svg 内置子元素（path/circle/line/polygon/g...）
+ * ========================================================== */
+(function (global) {
+  'use strict';
+
+  function star(cx, cy, r, fill) {
+    // 五角星路径
+    var pts = [];
+    for (var i = 0; i < 10; i++) {
+      var ang = -Math.PI / 2 + i * Math.PI / 5;
+      var rr = i % 2 === 0 ? r : r * 0.42;
+      pts.push((cx + rr * Math.cos(ang)).toFixed(2) + ',' + (cy + rr * Math.sin(ang)).toFixed(2));
+    }
+    return '<polygon points="' + pts.join(' ') + '" fill="' + fill + '"/>';
+  }
+
+  var DECORATIONS = {
+    /* ---------- 图形类 ---------- */
+    star: {
+      name: '小星星', w: 56, h: 56,
+      svg: function (c, c2) {
+        return '<svg width="56" height="56" viewBox="0 0 56 56" style="display:inline-block;vertical-align:middle;">' +
+          star(28, 28, 20, c) + star(45, 12, 7, c2) + star(11, 44, 5, c2) + '</svg>';
+      }
+    },
+    stars3: {
+      name: '三颗星', w: 96, h: 28,
+      svg: function (c, c2) {
+        return '<svg width="96" height="28" viewBox="0 0 96 28" style="display:inline-block;vertical-align:middle;">' +
+          star(20, 14, 11, c) + star(48, 14, 14, c) + star(76, 14, 11, c) + '</svg>';
+      }
+    },
+    flower: {
+      name: '小花', w: 56, h: 56,
+      svg: function (c, c2) {
+        return '<svg width="56" height="56" viewBox="0 0 56 56" style="display:inline-block;vertical-align:middle;">' +
+          '<circle cx="28" cy="16" r="9" fill="' + c + '"/>' +
+          '<circle cx="40" cy="24" r="9" fill="' + c + '"/>' +
+          '<circle cx="35" cy="38" r="9" fill="' + c + '"/>' +
+          '<circle cx="21" cy="38" r="9" fill="' + c + '"/>' +
+          '<circle cx="16" cy="24" r="9" fill="' + c + '"/>' +
+          '<circle cx="28" cy="28" r="6.5" fill="' + c2 + '"/></svg>';
+      }
+    },
+    leaf: {
+      name: '叶子', w: 60, h: 40,
+      svg: function (c, c2) {
+        return '<svg width="60" height="40" viewBox="0 0 60 40" style="display:inline-block;vertical-align:middle;">' +
+          '<path d="M4 34 C4 14 22 4 56 4 C56 24 38 34 4 34 Z" fill="' + c + '"/>' +
+          '<path d="M8 32 C22 22 36 14 54 7" fill="none" stroke="' + c2 + '" stroke-width="1.6" stroke-linecap="round"/></svg>';
+      }
+    },
+    sparkle: {
+      name: '闪光', w: 48, h: 48,
+      svg: function (c, c2) {
+        return '<svg width="48" height="48" viewBox="0 0 48 48" style="display:inline-block;vertical-align:middle;">' +
+          '<path d="M24 2 C25.4 15 33 22.6 46 24 C33 25.4 25.4 33 24 46 C22.6 33 15 25.4 2 24 C15 22.6 22.6 15 24 2 Z" fill="' + c + '"/>' +
+          '<path d="M40 6 C40.8 11 44 14.2 49 15 C44 15.8 40.8 19 40 24 C39.2 19 36 15.8 31 15 C36 14.2 39.2 11 40 6 Z" fill="' + c2 + '"/></svg>';
+      }
+    },
+    heart: {
+      name: '爱心', w: 48, h: 44,
+      svg: function (c) {
+        return '<svg width="48" height="44" viewBox="0 0 48 44" style="display:inline-block;vertical-align:middle;">' +
+          '<path d="M24 40 C8 28 2 20 2 13.5 C2 7.5 6.4 3.5 11.5 3.5 C15.5 3.5 19 5.8 24 10 C29 5.8 32.5 3.5 36.5 3.5 C41.6 3.5 46 7.5 46 13.5 C46 20 40 28 24 40 Z" fill="' + c + '"/></svg>';
+      }
+    },
+    snow: {
+      name: '雪花', w: 44, h: 44,
+      svg: function (c) {
+        var s = '<g stroke="' + c + '" stroke-width="1.8" stroke-linecap="round" fill="none">';
+        s += '<line x1="22" y1="3" x2="22" y2="41"/><line x1="5.5" y1="12.5" x2="38.5" y2="31.5"/><line x1="5.5" y1="31.5" x2="38.5" y2="12.5"/>';
+        s += '<path d="M22 10 L17.5 6 M22 10 L26.5 6 M22 34 L17.5 38 M22 34 L26.5 38"/>';
+        s += '<path d="M12.7 16.5 L7 15 M12.7 16.5 L11 10.8 M31.3 27.5 L37 29 M31.3 27.5 L33 33.2"/>';
+        s += '<path d="M31.3 16.5 L37 15 M31.3 16.5 L33 10.8 M12.7 27.5 L7 29 M12.7 27.5 L11 33.2"/>';
+        return '<svg width="44" height="44" viewBox="0 0 44 44" style="display:inline-block;vertical-align:middle;">' + s + '</g></svg>';
+      }
+    },
+    dots3: {
+      name: '三点', w: 56, h: 20,
+      svg: function (c, c2) {
+        return '<svg width="56" height="20" viewBox="0 0 56 20" style="display:inline-block;vertical-align:middle;">' +
+          '<circle cx="8" cy="10" r="3.5" fill="' + c2 + '"/><circle cx="28" cy="10" r="5" fill="' + c + '"/><circle cx="48" cy="10" r="3.5" fill="' + c2 + '"/></svg>';
+      }
+    },
+    circle: {
+      name: '圆环', w: 40, h: 40,
+      svg: function (c, c2) {
+        return '<svg width="40" height="40" viewBox="0 0 40 40" style="display:inline-block;vertical-align:middle;">' +
+          '<circle cx="20" cy="20" r="15" fill="none" stroke="' + c + '" stroke-width="1.6"/>' +
+          '<circle cx="20" cy="20" r="5" fill="' + c2 + '"/></svg>';
+      }
+    },
+    arrowDown: {
+      name: '下箭头', w: 40, h: 48,
+      svg: function (c) {
+        return '<svg width="40" height="48" viewBox="0 0 40 48" style="display:inline-block;vertical-align:middle;">' +
+          '<line x1="20" y1="4" x2="20" y2="34" stroke="' + c + '" stroke-width="1.6" stroke-linecap="round"/>' +
+          '<polyline points="10,26 20,38 30,26" fill="none" stroke="' + c + '" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      }
+    },
+    quoteMark: {
+      name: '引号', w: 56, h: 40,
+      svg: function (c) {
+        return '<svg width="56" height="40" viewBox="0 0 56 40" style="display:inline-block;vertical-align:middle;">' +
+          '<path d="M4 4 C4 14 11 18 11 27 C11 31 9 33 6 33 C9 33 13 30 13 24 C13 15 8 11 8 4 Z" fill="' + c + '"/>' +
+          '<path d="M32 4 C32 14 39 18 39 27 C39 31 37 33 34 33 C37 33 41 30 41 24 C41 15 36 11 36 4 Z" fill="' + c + '"/></svg>';
+      }
+    },
+    branch: {
+      name: '枝条', w: 120, h: 40,
+      svg: function (c, c2) {
+        return '<svg width="120" height="40" viewBox="0 0 120 40" style="display:inline-block;vertical-align:middle;">' +
+          '<path d="M4 30 C30 30 60 24 116 8" fill="none" stroke="' + c + '" stroke-width="1.6" stroke-linecap="round"/>' +
+          '<ellipse cx="34" cy="20" rx="9" ry="4.5" fill="' + c2 + '" transform="rotate(-25 34 20)"/>' +
+          '<ellipse cx="60" cy="17" rx="8" ry="4" fill="' + c2 + '" transform="rotate(-20 60 17)"/>' +
+          '<ellipse cx="86" cy="12" rx="7" ry="3.5" fill="' + c2 + '" transform="rotate(-18 86 12)"/></svg>';
+      }
+    },
+
+    /* ---------- 分隔线类（整宽） ---------- */
+    dividerStar: {
+      name: '星星分割线', w: 200, h: 20,
+      svg: function (c, c2) {
+        return '<svg width="200" height="20" viewBox="0 0 200 20" style="display:inline-block;vertical-align:middle;">' +
+          '<line x1="4" y1="10" x2="82" y2="10" stroke="' + c2 + '" stroke-width="1"/>' +
+          '<line x1="118" y1="10" x2="196" y2="10" stroke="' + c2 + '" stroke-width="1"/>' +
+          star(100, 10, 8, c) + '</svg>';
+      }
+    },
+    dividerWave: {
+      name: '波浪分割线', w: 200, h: 16,
+      svg: function (c) {
+        return '<svg width="200" height="16" viewBox="0 0 200 16" style="display:inline-block;vertical-align:middle;">' +
+          '<path d="M4 8 Q17 0 30 8 T56 8 T82 8 T108 8 T134 8 T160 8 T186 8" fill="none" stroke="' + c + '" stroke-width="1.4" stroke-linecap="round"/></svg>';
+      }
+    },
+    dividerDots: {
+      name: '圆点分割线', w: 200, h: 14,
+      svg: function (c, c2) {
+        return '<svg width="200" height="14" viewBox="0 0 200 14" style="display:inline-block;vertical-align:middle;">' +
+          '<line x1="4" y1="7" x2="86" y2="7" stroke="' + c2 + '" stroke-width="1"/>' +
+          '<line x1="114" y1="7" x2="196" y2="7" stroke="' + c2 + '" stroke-width="1"/>' +
+          '<circle cx="92" cy="7" r="2.4" fill="' + c + '"/><circle cx="100" cy="7" r="3.2" fill="' + c + '"/><circle cx="108" cy="7" r="2.4" fill="' + c + '"/></svg>';
+      }
+    },
+    dividerDiamond: {
+      name: '菱形分割线', w: 200, h: 16,
+      svg: function (c, c2) {
+        return '<svg width="200" height="16" viewBox="0 0 200 16" style="display:inline-block;vertical-align:middle;">' +
+          '<line x1="4" y1="8" x2="88" y2="8" stroke="' + c2 + '" stroke-width="1"/>' +
+          '<line x1="112" y1="8" x2="196" y2="8" stroke="' + c2 + '" stroke-width="1"/>' +
+          '<polygon points="100,2 106,8 100,14 94,8" fill="' + c + '"/></svg>';
+      }
+    },
+    dividerLeaf: {
+      name: '叶子分割线', w: 200, h: 22,
+      svg: function (c, c2) {
+        return '<svg width="200" height="22" viewBox="0 0 200 22" style="display:inline-block;vertical-align:middle;">' +
+          '<line x1="4" y1="11" x2="84" y2="11" stroke="' + c2 + '" stroke-width="1"/>' +
+          '<line x1="116" y1="11" x2="196" y2="11" stroke="' + c2 + '" stroke-width="1"/>' +
+          '<path d="M88 17 C88 8 95 4 112 4 C112 13 105 17 88 17 Z" fill="' + c + '"/></svg>';
+      }
+    },
+    dividerFlower: {
+      name: '花朵分割线', w: 200, h: 24,
+      svg: function (c, c2) {
+        return '<svg width="200" height="24" viewBox="0 0 200 24" style="display:inline-block;vertical-align:middle;">' +
+          '<line x1="4" y1="12" x2="80" y2="12" stroke="' + c2 + '" stroke-width="1"/>' +
+          '<line x1="120" y1="12" x2="196" y2="12" stroke="' + c2 + '" stroke-width="1"/>' +
+          '<circle cx="100" cy="6" r="4.6" fill="' + c + '"/><circle cx="107.5" cy="10.5" r="4.6" fill="' + c + '"/>' +
+          '<circle cx="104" cy="18" r="4.6" fill="' + c + '"/><circle cx="96" cy="18" r="4.6" fill="' + c + '"/>' +
+          '<circle cx="92.5" cy="10.5" r="4.6" fill="' + c + '"/><circle cx="100" cy="12" r="3.2" fill="' + c2 + '"/></svg>';
+      }
+    }
+  };
+
+  var ORDER = ['star', 'stars3', 'flower', 'leaf', 'sparkle', 'heart', 'snow', 'dots3', 'circle', 'arrowDown', 'quoteMark', 'branch',
+    'dividerStar', 'dividerWave', 'dividerDots', 'dividerDiamond', 'dividerLeaf', 'dividerFlower'];
+
+  /* ---------- 自定义装饰（存 localStorage） ---------- */
+  var CUSTOM_KEY = 'wechat-formatter-deco';
+
+  function loadCustom() {
+    try {
+      var raw = localStorage.getItem(CUSTOM_KEY);
+      var list = raw ? JSON.parse(raw) : [];
+      return Array.isArray(list) ? list : [];
+    } catch (e) { return []; }
+  }
+
+  function saveCustom(list) {
+    try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(list)); } catch (e) { }
+  }
+
+  // 用户写 SVG 时用 {main} / {line} 占位符，插入时替换成当前主题色
+  function compile(tpl) {
+    return function (c, c2) {
+      var line = (c2 != null ? c2 : c);
+      return String(tpl)
+        .replace(/\{main\}/g, c)
+        .replace(/\{line\}/g, line)
+        // 兼容从图标站复制的代码：currentColor 微信解析不了，兜底替换成主色
+        .replace(/\bcurrentColor\b/g, c);
+    };
+  }
+
+  // currentColor 的处理已统一收敛到 prepare()，此处不再单独做
+
+  function addCustom(name, tpl, opts) {
+    var list = loadCustom();
+    tpl = prepare(String(tpl || ''), [], opts).svg || extract(String(tpl || '')).trim();
+    var id = 'custom_' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
+    list.push({ id: id, name: name, tpl: tpl });
+    saveCustom(list);
+    return id;
+  }
+
+  function removeCustom(id) {
+    var list = loadCustom().filter(function (x) { return x.id !== id; });
+    saveCustom(list);
+  }
+
+  // 容错：从粘贴的整段内容里抽出 <svg>...</svg>
+  // 用户常从网上复制带 XML 声明、注释、外层 div 的代码，这里自动剥掉
+  function extract(raw) {
+    var i = raw.indexOf('<svg');
+    if (i === -1) return raw;
+    var j = raw.lastIndexOf('</svg>');
+    if (j === -1) return raw.slice(i);
+    return raw.slice(i, j + 6);
+  }
+
+  // ---------- 本地 .svg 文件 / 图标站代码的自动清洗 ----------
+  // 微信会剥离 <style>，很多设计工具（Figma / Illustrator / iconfont）导出的 SVG
+  // 恰恰是「class + <style>」写法，直接粘进去会变黑或消失，这里把简单规则转成内联属性。
+  // 只处理 .cls { fill: #xxx } 这类简单形式；遇到复杂 CSS 整体跳过并提示，绝不猜。
+  var STYLE_ALLOW = ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin',
+    'stroke-dasharray', 'fill-opacity', 'stroke-opacity', 'opacity'];
+
+  function inlineStyles(svg, notes) {
+    var m = svg.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
+    if (!m) return svg;
+    var css = m[1].replace(/\/\*[\s\S]*?\*\//g, '');
+    if (/@media|@keyframes|@font|:hover|:active|:focus|::|!important|\[|\s>\s|\s\+\s|\s~\s/i.test(css)) {
+      notes.push('内含复杂 CSS（伪类 / 媒体查询 / 组合选择器），未自动内联——请手动改成 fill="..." 属性，否则微信会剥离');
+      return svg;
+    }
+    var rules = [], re = /([^{}]+)\{([^{}]*)\}/g, r;
+    while ((r = re.exec(css))) {
+      var sel = r[1].trim(), decl = r[2].trim();
+      var sels = sel.split(',');
+      var allSimple = sels.every(function (s) { return /^\.[\w-]+$/.test(s.trim()); });
+      if (!allSimple) { notes.push('选择器「' + sel + '」无法自动识别，已跳过'); continue; }
+      sels.forEach(function (s) { rules.push({ cls: s.trim().slice(1), decl: decl }); });
+    }
+    if (!rules.length) {
+      notes.push('SVG 内含 <style> 但无可用规则，已移除该 style 块');
+      return svg.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '');
+    }
+
+    var applied = 0;
+    svg = svg.replace(/<([a-zA-Z][\w:-]*)([^>]*)>/g, function (all, tag, rest) {
+      var cm = rest.match(/\bclass\s*=\s*["']([^"']*)["']/i);
+      if (!cm) return all;
+      var classes = cm[1].trim().split(/\s+/);
+      var add = '';
+      classes.forEach(function (cl) {
+        rules.forEach(function (ru) {
+          if (ru.cls !== cl) return;
+          ru.decl.split(';').forEach(function (d) {
+            var i = d.indexOf(':');
+            if (i < 0) return;
+            var k = d.slice(0, i).trim().toLowerCase(), v = d.slice(i + 1).trim();
+            if (STYLE_ALLOW.indexOf(k) === -1 || !v) return;
+            // 已有同名属性则覆盖，避免重复
+            rest = rest.replace(new RegExp('\\s' + k + '\\s*=\\s*["\'][^"\']*["\']', 'i'), '');
+            add += ' ' + k + '="' + v + '"';
+            applied++;
+          });
+        });
+      });
+      if (!add) return all;
+      var sc = /\/\s*$/.test(rest);
+      if (sc) rest = rest.replace(/\/\s*$/, '');
+      return '<' + tag + rest + add + (sc ? '/' : '') + '>';
+    });
+    if (svg.indexOf('<style') > -1) svg = svg.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '');
+    if (applied) notes.push('已把 <style> 里的 ' + applied + ' 条样式声明内联到元素上，并移除 style 块');
+    return svg;
+  }
+
+  // 从 viewBox 推断并补上 width / height（缺尺寸 iOS 不显示）
+  // 注意：只在 <svg ...> 根标签内判断，否则会误把子元素的 width="16" 当成根尺寸
+  function fixSize(svg, notes) {
+    var open = svg.match(/^<svg[^>]*>/i);
+    if (!open) return svg;
+    var tag = open[0];
+    var vb = tag.match(/viewBox\s*=\s*["']\s*(-?[\d.]+)[\s,]+(-?[\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)\s*["']/i);
+    var dims = { width: vb ? vb[3] : null, height: vb ? vb[4] : null };
+    var add = '';
+    Object.keys(dims).forEach(function (k) {
+      var val = dims[k];
+      var re = new RegExp('(\\s' + k + ')\\s*=\\s*["\']([^"\']*)["\']', 'i');
+      var m = tag.match(re);
+      if (m) {
+        var v = String(m[2]).trim();
+        if (/^\d+(\.\d+)?(px)?$/.test(v)) {
+          if (/px$/i.test(v)) tag = tag.replace(re, '$1="' + parseFloat(v) + '"');
+          return;
+        }
+        if (val) {
+          tag = tag.replace(re, '$1="' + val + '"');
+          notes.push(k + ' 原本是「' + v + '」，已改成 ' + val + '（微信需要固定尺寸）');
+        } else {
+          notes.push(k + ' 是「' + v + '」且没有 viewBox，请手动改成具体数字');
+        }
+        return;
+      }
+      if (val) {
+        add += ' ' + k + '="' + val + '"';
+        notes.push('已从 viewBox 补上 ' + k + '="' + val + '"');
+      } else {
+        notes.push('缺少 ' + k + ' 且无 viewBox 可推断，请手动补上');
+      }
+    });
+    if (add) tag = tag.replace(/^<svg/i, '<svg' + add);
+    return tag + svg.slice(open[0].length);
+  }
+
+  /* ---------- 几何：viewBox 坐标系 + 等比缩进盒子 ---------- */
+  // 读根标签的尺寸。关键：path 里的数字属于 viewBox 坐标系（cw/ch），
+  // width/height 属性只是「声明尺寸」（nmW/nmH），两者经常不一致 ——
+  // 典型：width="800" height="800" viewBox="0 0 1024 1024"，混用就会算错缩放倍率。
+  function geo(tag) {
+    var vb = tag.match(/viewBox\s*=\s*["']\s*(-?[\d.]+)[\s,]+(-?[\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)\s*["']/i);
+    var wm = tag.match(/\swidth\s*=\s*["']\s*([\d.]+)/i);
+    var hm = tag.match(/\sheight\s*=\s*["']\s*([\d.]+)/i);
+    // 坐标空间（path 里数字的取值范围）：优先 viewBox，没有 viewBox 才退回 width/height
+    var cw = vb ? parseFloat(vb[3]) : (wm ? parseFloat(wm[1]) : 24);
+    var ch = vb ? parseFloat(vb[4]) : (hm ? parseFloat(hm[1]) : 24);
+    var nmW = wm ? parseFloat(wm[1]) : cw;
+    var nmH = hm ? parseFloat(hm[1]) : ch;
+    if (!(nmW > 0)) nmW = cw;
+    if (!(nmH > 0)) nmH = ch;
+    return {
+      vx: vb ? parseFloat(vb[1]) : 0,
+      vy: vb ? parseFloat(vb[2]) : 0,
+      cw: cw, ch: ch, nmW: nmW, nmH: nmH,
+      mismatch: Math.abs(nmW - cw) > 1 || Math.abs(nmH - ch) > 1
+    };
+  }
+
+  // 等比缩进 boxW×boxH 的盒子：大图缩、小图保持原样（绝不放大）。
+  // 向下截到 6 位小数 —— 不能用 round2：2 位小数在缩放比小时误差极大
+  // （28/800 = 0.035 被舍成 0.04，误差 14%，图标就会溢出画布被裁切）。
+  function fitScale(g, boxW, boxH) {
+    var s = Math.min(boxW / g.cw, boxH / g.ch, Math.min(boxW, g.nmW) / g.cw, Math.min(boxH, g.nmH) / g.ch);
+    s = Math.floor(s * 1e6) / 1e6;
+    return s > 0 ? s : 0;
+  }
+
+  // ---------- 两侧自动加线：图标居中，左右各一条横线 ----------
+  // 做「居中装饰线」时不用自己画线：只要给一个图标，这里把它包进
+  // 「线 — 图标 — 线」的单个 svg 里（微信只认显式尺寸 + 具体颜色）。
+  // 线用 {line} 占位符，插入时替换成当前主题的线条色。
+  function addLines(svg, notes, opt) {
+    opt = opt || {};
+    var open = svg.match(/^<svg[^>]*>/i);
+    if (!open) return svg;
+    var tag = open[0];
+    var body = svg.slice(open[0].length).replace(/<\/svg>\s*$/i, '');
+    if (!body.trim()) { notes.push('图标内容为空，未套两侧分割线'); return svg; }
+    // 防重复：已经是本工具生成的装饰线（两侧 line + 平移的 g）就不再套一层
+    if (/<line\b[^>]*stroke="\{line\}"/i.test(body) && /<g\s[^>]*transform=/i.test(body)) {
+      notes.push('看起来已经是带两侧线的装饰线，未重复套线');
+      return svg;
+    }
+
+    var g = geo(tag);
+    if (!(g.cw > 0) || !(g.ch > 0)) { notes.push('图标尺寸无法识别，未套两侧分割线'); return svg; }
+
+    // 等比缩进图标盒子（默认最大 96×28）：大图缩、小图保持、绝不放大
+    var maxH = opt.maxH || 28;
+    var maxW = opt.maxW || 96;
+    var scale = fitScale(g, maxW, maxH);
+    if (!(scale > 0)) { notes.push('图标尺寸无法识别，未套两侧分割线'); return svg; }
+    var iconH = round2(g.ch * scale), iconW = round2(g.cw * scale);
+
+    var lineLen = opt.lineLen != null ? opt.lineLen : 64;
+    var gap = opt.gap != null ? opt.gap : 10;
+    var total = round2(lineLen * 2 + gap * 2 + iconW);
+    var H = Math.max(iconH, 16);
+    var cy = round2(H / 2);
+    var dx = round2(lineLen + gap);
+    var dy = round2((H - g.ch * scale) / 2);
+    if (dy < 0) dy = 0;
+    var tf = 'translate(' + dx + ',' + dy + ')';
+    if (scale !== 1) tf += ' scale(' + scale + ')';
+    tf += ' translate(' + round2(-g.vx) + ',' + round2(-g.vy) + ')';
+
+    var out = '<svg width="' + total + '" height="' + H + '" viewBox="0 0 ' + total + ' ' + H + '" style="display:inline-block;vertical-align:middle;">' +
+      '<line x1="0" y1="' + cy + '" x2="' + lineLen + '" y2="' + cy + '" stroke="{line}" stroke-width="1"/>' +
+      '<line x1="' + round2(total - lineLen) + '" y1="' + cy + '" x2="' + total + '" y2="' + cy + '" stroke="{line}" stroke-width="1"/>' +
+      '<g transform="' + tf + '">' + body + '</g>' +
+      '</svg>';
+    notes.push('已套上两侧分割线：' + total + '×' + H + '，两侧各 ' + lineLen + 'px 横线（颜色跟随主题）' +
+      (scale !== 1 ? '；图标等比缩到 ' + iconW + '×' + iconH : ''));
+    if (g.mismatch) {
+      notes.push('原图 width/height（' + round2(g.nmW) + '×' + round2(g.nmH) + '）与 viewBox（' + g.cw + '×' + g.ch +
+        '）不一致，已按 viewBox 的坐标系缩放（若按声明尺寸算会被画布裁切）');
+    } else if (scale !== 1) {
+      notes.push('图标偏大，已等比缩小；线条粗细会随之等比变细');
+    }
+    return out;
+  }
+
+  // ---------- 纯图标（不套两侧线）的尺寸控制 ----------
+  // 直接改根标签的 width/height，保留 viewBox —— 浏览器会自动按 viewBox 把内容缩放过去，
+  // 这样 800×800 的大图也不会撑破 375px 的正文宽度。
+  function fitSize(svg, notes, opt) {
+    opt = opt || {};
+    var open = svg.match(/^<svg[^>]*>/i);
+    if (!open) return svg;
+    var tag = open[0];
+    var g = geo(tag);
+    if (!(g.cw > 0) || !(g.ch > 0)) return svg;
+    var maxH = opt.maxH || 28;
+    var maxW = opt.maxW || 320;   // 正文内宽上限（375 减去左右内边距）
+    var scale = fitScale(g, maxW, maxH);
+    if (!scale || scale >= 1 - 1e-9) return svg;   // 不放大
+    var w = round2(g.cw * scale), h = round2(g.ch * scale);
+    if (Math.abs(w - g.nmW) < 0.5 && Math.abs(h - g.nmH) < 0.5) return svg; // 本来就差不多这么大
+    var open2 = tag
+      .replace(/(\swidth\s*=\s*["'])([^"']*)(["'])/i, '$1' + w + '$3')
+      .replace(/(\sheight\s*=\s*["'])([^"']*)(["'])/i, '$1' + h + '$3');
+    if (open2 === tag) return svg;
+    notes.push('图标偏大，已按 viewBox 等比缩到 ' + w + '×' + h +
+      (g.mismatch ? '（原图 width/height=' + round2(g.nmW) + '×' + round2(g.nmH) + ' 与 viewBox=' + g.cw + '×' + g.ch + ' 不一致，统一按 viewBox 处理）' : '') +
+      '，尺寸可在设置里调');
+    return open2 + svg.slice(open[0].length);
+  }
+
+  function round2(n) { return Math.round(n * 100) / 100; }
+
+  // 统一清洗入口：用于「本地文件导入」和「粘贴图标站代码」
+  function prepare(raw, notes, opts) {
+    notes = notes || [];
+    var s = extract(String(raw || '')).replace(/^[\s\uFEFF]+/, '').trim();
+    if (!s) return { svg: '', notes: notes };
+    // 不是 svg 内容就直接返回，让 validate 去报错（避免出现误导性的尺寸提示）
+    if (s.indexOf('<svg') === -1) return { svg: s, notes: notes };
+    if (/<script/i.test(s)) {
+      s = s.replace(/<script[\s\S]*?<\/script>/gi, '');
+      notes.push('已移除 <script>（微信会拦截）');
+    }
+    if (/\son\w+\s*=/i.test(s)) {
+      s = s.replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, '');
+      notes.push('已移除事件属性（如 onclick）');
+    }
+    s = inlineStyles(s, notes);
+    if (/\bcurrentColor\b/.test(s)) {
+      s = s.replace(/\bcurrentColor\b/g, '{main}');
+      notes.push('currentColor 已换成 {main}，颜色会跟随主题');
+    }
+    s = fixSize(s, notes);
+    if (s.indexOf('<svg') === 0) {
+      // 套了两侧线就由 addLines 负责尺寸；纯图标则单独做一次尺寸归一
+      s = (opts && opts.centerLine) ? addLines(s, notes, opts) : fitSize(s, notes, opts);
+    }
+    return { svg: s, notes: notes };
+  }
+
+  // 校验：必须是 svg，且显式写了 width / height
+  function validate(tpl) {
+    var raw = String(tpl || '').trim();
+    if (!raw) return 'SVG 代码为空：请把 <svg …>…</svg> 粘贴到下方代码框（上面的输入框只填显示名称）';
+    var s = extract(raw).trim();
+    if (s.indexOf('<svg') !== 0) return '必须以 <svg 开头，未找到 svg 标签';
+    if (s.indexOf('</svg>') === -1) return '缺少 </svg> 结束标签';
+    // 尺寸只看 <svg ...> 根标签，子元素上的 width 不算（否则 iOS 上根标签缺尺寸会不显示）
+    var open = (s.match(/^<svg[^>]*>/i) || [''])[0];
+    if (!/\swidth\s*=/.test(open)) return 'svg 标签上必须显式写 width 属性（否则 iOS 不显示）';
+    if (!/\sheight\s*=/.test(open)) return 'svg 标签上必须显式写 height 属性（否则 iOS 不显示）';
+    if (/\son(click|load|error)\s*=/i.test(s)) return '不能包含事件属性';
+    if (/<script/i.test(s)) return '不能包含 script';
+    return null;
+  }
+
+  // 内置 + 自定义，合并成统一的 {id, name, svg} 列表
+  function all() {
+    var out = ORDER.map(function (id) {
+      return { id: id, name: DECORATIONS[id].name, svg: DECORATIONS[id].svg, builtin: true };
+    });
+    loadCustom().forEach(function (c) {
+      out.push({ id: c.id, name: c.name, svg: compile(c.tpl), builtin: false, tpl: c.tpl });
+    });
+    return out;
+  }
+
+  function getFn(id) {
+    if (DECORATIONS[id]) return DECORATIONS[id].svg;
+    var hit = loadCustom().filter(function (x) { return x.id === id; })[0];
+    return hit ? compile(hit.tpl) : null;
+  }
+
+  global.WeDecorations = {
+    map: DECORATIONS,
+    order: ORDER,
+    getFn: getFn,
+    custom: {
+      list: loadCustom, add: addCustom, remove: removeCustom, validate: validate, save: saveCustom,
+      prepare: prepare, extract: extract, addLines: addLines, fitSize: fitSize, fitScale: fitScale, geo: geo
+    },
+    all: all
+  };
+})(window);
+
+      /* ---- vendor/render.js ---- */
+;
+/* ==========================================================
+ * render.js —— 把 AST 渲染成「全内联样式」的 HTML
+ * 渲染结果就是最终要复制进公众号的内容，所以这里必须保证：
+ *   - 每个元素都自带 style 属性（不依赖任何 class / 继承）
+ *   - 不出现微信会过滤的属性
+ * ========================================================== */
+(function (global) {
+  'use strict';
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  /* ---------- 极简代码高亮（只处理通用 token，零依赖） ---------- */
+  var HL = {
+    comment: '#7d8790', string: '#9ecf9e', keyword: '#e2a0ae',
+    number: '#88b5d8', func: '#cfb2dd', punct: '#9aa4ae'
+  };
+  var KEYWORDS = /\b(var|let|const|function|return|if|else|for|while|do|switch|case|break|continue|new|class|extends|import|export|from|default|try|catch|finally|throw|typeof|instanceof|this|super|async|await|yield|void|delete|in|of|true|false|null|undefined|def|self|None|True|False|elif|lambda|pass|with|as|print|public|private|static|void|int|float|double|boolean|string|String|number|interface|type|enum|implements|readonly|namespace|declare)\b/g;
+
+  // 占位符必须全用字母：用数字会被下面的「数字高亮」正则吃掉
+  function encIdx(n) {
+    var s = '';
+    do { s = String.fromCharCode(97 + (n % 26)) + s; n = Math.floor(n / 26); } while (n > 0);
+    return s;
+  }
+  function decIdx(s) {
+    var n = 0;
+    for (var i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 97);
+    return n;
+  }
+
+  function highlight(code) {
+    var store = [];
+    function stash(html) {
+      var i = store.push(html) - 1;
+      return '\u0001' + encIdx(i) + '\u0001';
+    }
+
+    var s = code;
+    // 1. 先抽出注释与字符串（避免内部关键字被二次着色）
+    s = s.replace(/(\/\*[\s\S]*?\*\/|\/\/[^\n]*|#[^\n]*|--[^\n]*)/g, function (m) {
+      return stash('<span style="color:' + HL.comment + ';">' + m + '</span>');
+    });
+    s = s.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/g, function (m) {
+      return stash('<span style="color:' + HL.string + ';">' + m + '</span>');
+    });
+    // 2. 转义（注意 ' -> &#39; 含数字，下面的数字正则必须避开实体）
+    s = esc(s);
+    // 3. 数字 / 关键字 / 函数名
+    s = s.replace(/(^|[^\w#;])(\d+(?:\.\d+)?)(?![\w;])/g, function (m, p1, p2) {
+      return p1 + '<span style="color:' + HL.number + ';">' + p2 + '</span>';
+    });
+    s = s.replace(KEYWORDS, function (m) { return '<span style="color:' + HL.keyword + ';">' + m + '</span>'; });
+    s = s.replace(/\b([a-zA-Z_$][\w$]*)\s*(?=\()/g, '<span style="color:' + HL.func + ';">$1</span>');
+    // 4. 还原占位符
+    s = s.replace(/\u0001([a-z]+)\u0001/g, function (m, c) { return store[decIdx(c)]; });
+    return s;
+  }
+
+  // 当前正在渲染的块的字号，供序号算 vertical-align（由 renderBlock 在每个分支前设置）
+  var curFs = 15;
+
+  /* ---------- 颜色写法解析 ---------- */
+  // auto 计数器：同一块内按出现顺序轮转，块与块之间重置（见 renderBlocks）。
+  // 序号和行内美化（:color / :bg / :ul / :tag / :kv）共用同一套写法。
+  var autoSeq = 0;
+  function colorSpec(spec, th) {
+    if (!spec) return null;
+    var pal = th.palette || [];
+    if (spec === 'auto') {
+      if (!pal.length) return null;
+      return pal[(autoSeq++) % pal.length];
+    }
+    if (/^\d+$/.test(spec)) {
+      var n = parseInt(spec, 10);
+      return (n >= 1 && n <= pal.length) ? pal[n - 1] : null;
+    }
+    if (/^#[0-9a-fA-F]{3}$/.test(spec) || /^#[0-9a-fA-F]{6}$/.test(spec)) return spec;
+    return null;
+  }
+
+  /* ---------- 序号几何 ----------
+   * 序号是「正方形盒子 + line-height 居中」，line-height 必须等于内容盒高度：
+   *   - 实心圆 / 方块 / 淡色圆：无边框，内容盒 = side
+   *   - 空心圆：border 1px + box-sizing:border-box，内容盒 = side - 2
+   * 之前写死 line-height:side，空心圆的内容盒只有 side-2，
+   * 文字因此比盒中心低 1px（实测 1.5px）—— 这就是「空心圆看着不在正中心」的原因。
+   * 不要在 line-height 上再加「光学补偿」：把 22px 盒子放大 5 倍做的定标实验显示，
+   * line-height = 内容盒高度时数字墨迹中心与盒中心偏差 0.05px，已经是对的；
+   * 真实 12px 下量到的 ±0.5px 是字形被吸附到整像素造成的假象（见 tools/e2e-style.js）。
+   */
+
+  /* 序号盒是固定边长（20 / 22px），周围文字字号却随块变化（标题 18 / 正文 15 / 引用 14）。
+   * vertical-align:middle 是按「基线 + 半个 x 高度」对齐，中文没有 x 高度概念，
+   * 实测序号盒中心会比周围中文的墨迹中心低 1~2px，且字号越大偏低越多。
+   * 所以改成一个按当前块字号算出来的 px 上移量，推导：
+   *     上移量 = 中文墨迹中心(相对基线) − 序号盒中心(相对基线)
+   *            = 墨迹高差 / 2 − 字体盒高差 / 2
+   * 用 deviceScaleFactor=6 的截图逐像素标定（见 tools/e2e-style.js 的 B 组），
+   * 14 / 15 / 16 / 18px 的实测零偏差点基本落在一条直线上，线性拟合得
+   *     上移量 ≈ 0.36 × 字号 − 5.09
+   * 14px 算出来是负的，夹到 0（引用、表格正文本来就矮，序号不用抬）。
+   * 字号变大时上移量变大是符合直觉的：序号盒高度不变，文字墨迹变高，
+   * 盒中心自然要往上挪才能和文字墨迹中心重合。
+   */
+  function badgeAv(fs) {
+    var v = 0.36 * (fs || 15) - 5.09;
+    if (v < 0) v = 0;
+    if (v > 3) v = 3;
+    return Math.round(v * 100) / 100;
+  }
+
+  // 从一段内联样式里取字号（序号算垂直对齐要用）
+  function fsOf(style) {
+    var m = /font-size:\s*([\d.]+)px/.exec(style || '');
+    return m ? parseFloat(m[1]) : 15;
+  }
+
+  /* ---------- 行内 ---------- */
+  function renderInline(tokens, th) {
+    var out = '';
+    for (var i = 0; i < tokens.length; i++) {
+      var t = tokens[i];
+      switch (t.t) {
+        case 'text':
+          out += esc(t.v).replace(/\n/g, '<br/>');
+          break;
+        case 'strong': out += '<strong style="' + th.strong + '">' + renderInline(t.c, th) + '</strong>'; break;
+        case 'em': out += '<em style="' + th.em + '">' + renderInline(t.c, th) + '</em>'; break;
+        case 'del': out += '<span style="' + th.del + '">' + renderInline(t.c, th) + '</span>'; break;
+        case 'mark': out += '<span style="' + th.mark + '">' + renderInline(t.c, th) + '</span>'; break;
+        case 'code': out += '<code style="' + th.codeInline + '">' + esc(t.v) + '</code>'; break;
+        case 'br': out += '<br/>'; break;
+        case 'link':
+          out += '<a href="' + esc(t.href) + '" style="' + th.link + '">' + renderInline(t.c, th) + '</a>';
+          break;
+        case 'img':
+          out += '<img src="' + esc(t.src) + '" alt="' + esc(t.alt) + '" style="' + th.img + 'display:inline-block;max-width:100%;"/>';
+          break;
+        case 'decoI': {
+          var dfn = WeDecorations.getFn(t.id);
+          if (dfn) out += '<span style="' + th.decoInline + '">' + dfn(th.colors.main, th.colors.line) + '</span>';
+          break;
+        }
+        // 行内美化：彩色文字 / 底纹 / 下划线 / 标签
+        case 'icss': {
+          var ihex = colorSpec(t.color, th) || th.colors.main;
+          out += '<span style="' + WeThemes.inlineStyle(t.kind, ihex) + '">' + renderInline(t.c, th) + '</span>';
+          break;
+        }
+        // 标签·值对：左淡右实，拼成一个整块
+        case 'kv': {
+          var khex = colorSpec(t.color, th) || th.colors.main;
+          out += '<span style="' + WeThemes.inlineStyle('kvL', khex) + '">' + renderInline(t.l, th) + '</span>' +
+            '<span style="' + WeThemes.inlineStyle('kvR', khex) + '">' + renderInline(t.v, th) + '</span>';
+          break;
+        }
+        // 字号 / 上下标
+        case 'sz': {
+          var szs = (th.inlineSz && th.inlineSz[t.mode]) || '';
+          out += szs ? '<span style="' + szs + '">' + renderInline(t.c, th) + '</span>' : renderInline(t.c, th);
+          break;
+        }
+        case 'badge': {
+          var bst = t.style || 'circle';
+          var bhex = colorSpec(t.color, th);
+          var bbase;
+          if (bhex && WeThemes.badgeStyle) bbase = WeThemes.badgeStyle(bst, bhex);
+          else {
+            var bkey = 'badge' + bst.charAt(0).toUpperCase() + bst.slice(1);
+            bbase = th[bkey] || th.badgeCircle;
+          }
+          var btxt = String(t.v == null ? '' : t.v);
+          var bva = 'vertical-align:' + badgeAv(curFs) + 'px;';
+          var bsize;
+          if (bst === 'tag' || bst === 'plain') {
+            bsize = bva + 'font-size:13px;';
+          } else {
+            // 圆形 / 方形：按字数算边长，保证是正圆而不是椭圆
+            var side = Math.max(20, Math.ceil(btxt.length * 7) + 8);
+            var bbw = (bst === 'outline') ? 1 : 0;   // 只有空心圆有边框
+            var blh = side - bbw * 2;                // = 内容盒高度（见上方注释）
+            bsize = bva + 'width:' + side + 'px;height:' + side + 'px;line-height:' + blh + 'px;font-size:' +
+              (btxt.length > 2 ? 11 : 12) + 'px;';
+          }
+          out += '<span style="' + th.badge + bsize + bbase + '">' + esc(btxt) + '</span>';
+          break;
+        }
+      }
+    }
+    return out;
+  }
+
+  /* ---------- 块级 ---------- */
+  // 在每个顶层块的起始标签上注入 data-b="块索引"。
+  // 仅用于「体检定位」把预览节点映射回 Markdown 行；
+  // 复制到剪贴板前会被 previewHTML() 剥离，不会流出去。
+  function tagBlock(html, idx) {
+    if (!html) return html;
+    var m = /^<([a-zA-Z][\w-]*)/.exec(html);
+    if (!m) return html;
+    return html.slice(0, m[0].length) + ' data-b="' + idx + '"' + html.slice(m[0].length);
+  }
+
+  // 块级装饰的「水平位置」不能只押在父级 text-align 上（2026-11-06 实测）：
+  // section 带 text-align:center + 子级 svg 是 inline-block 时，一旦某个环节把
+  // text-align 清掉，svg 会直接掉到最左边（左右间距 0 / 165px）——这正是
+  // 「本地居中、线上靠左」的成因。这里让 svg 自己 display:block 并用 auto
+  // 外边距落位，父级 text-align 保留作第二道保险（svg 的 style 万一被整体
+  // 剥掉，它退回 inline，又能被 text-align 拽回中间）。
+  function decoAlign(html, align) {
+    if (!html) return html;
+    var i = html.indexOf('<svg');
+    if (i < 0) return html;
+    var end = html.indexOf('>', i);
+    if (end < 0) return html;
+    var st = align === 'left' ? 'display:block;margin-left:0;margin-right:auto;'
+      : align === 'right' ? 'display:block;margin-left:auto;margin-right:0;'
+        : 'display:block;margin:0 auto;';
+    var head = html.slice(i, end).replace(/\sstyle="[^"]*"/i, '');
+    var selfClose = /\/\s*$/.test(head);
+    if (selfClose) head = head.replace(/\/\s*$/, '').replace(/\s*$/, '');
+    return html.slice(0, i) + head + ' style="' + st + '"' + (selfClose ? '/' : '') + html.slice(end);
+  }
+
+  function renderBlocks(blocks, th, opts) {
+    opts = opts || {};
+    var out = '';
+    for (var i = 0; i < blocks.length; i++) {
+      var last = (i === blocks.length - 1);
+      autoSeq = 0;   // 每块重置：同一段 / 同一条列表里 @auto 从第 1 色开始
+      var h = renderBlock(blocks[i], th, { inBox: opts.inBox, last: last });
+      out += opts.tag === false ? h : tagBlock(h, i);
+    }
+    return out;
+  }
+
+  function renderBlock(b, th, ctx) {
+    ctx = ctx || {};
+    var pStyle = ctx.inBox ? (ctx.last ? 'margin:0;' : 'margin:0 0 10px;') + baseOf(th.p) : th.p;
+    var boxColor = ctx.boxText || '';
+
+    switch (b.type) {
+      case 'h': {
+        var lv = Math.min(Math.max(b.level, 1), 6);
+        // 公众号编辑器标题区已占用 h1，正文内 h1 降级为 h2
+        if (lv === 1) lv = 2;
+        var st = th['h' + lv] || th.h4;
+        curFs = fsOf(st);
+        return '<h' + lv + ' style="' + st + '">' + renderInline(b.inline, th) + '</h' + lv + '>';
+      }
+
+      case 'p':
+        curFs = fsOf(th.p);
+        return '<p style="' + pStyle + (boxColor || '') + '">' + renderInline(b.inline, th) + '</p>';
+
+      case 'quote': {
+        var inner = '';
+        curFs = fsOf(th.quoteP);
+        for (var q = 0; q < b.blocks.length; q++) {
+          var bb = b.blocks[q];
+          if (bb.type === 'p') inner += '<p style="' + (q === b.blocks.length - 1 ? 'margin:0;' : 'margin:0 0 8px;') + baseOf(th.quoteP) + '">' + renderInline(bb.inline, th) + '</p>';
+          else inner += renderBlock(bb, th, {});
+        }
+        return '<section style="' + th.quote + '">' + inner + '</section>';
+      }
+
+      case 'list': {
+        var tag = b.ordered ? 'ol' : 'ul';
+        var items = '';
+        curFs = fsOf(th.li);
+        for (var i = 0; i < b.items.length; i++) {
+          var it = b.items[i];
+          var prefix = '';
+          if (it.task !== null && it.task !== undefined) {
+            prefix = it.task
+              ? '<span style="color:' + th.colors.main + ';margin-right:4px;">\u2611</span>'
+              : '<span style="color:' + th.colors.sub + ';margin-right:4px;">\u2610</span>';
+          }
+          items += '<li style="' + th.li + (ctx.boxText || '') + '">' + prefix + renderInline(it.inline, th) + '</li>';
+        }
+        return '<' + tag + ' style="' + th.list + '">' + items + '</' + tag + '>';
+      }
+
+      case 'code': {
+        var lang = b.lang ? '<span style="' + th.codeLang + '">' + esc(b.lang.toUpperCase()) + '</span>' : '';
+        return '<pre style="' + th.codeBlock + '">' + lang + highlight(b.text) + '</pre>';
+      }
+
+      case 'table': {
+        var h = '<tr>';
+        curFs = fsOf(th.table);   // th/td 自己不带 font-size，字号在 table 上
+        for (var c = 0; c < b.head.length; c++) h += '<th style="' + th.th + '">' + renderInline(WeMarkdown.parseInline(b.head[c]), th) + '</th>';
+        h += '</tr>';
+        var body = '';
+        for (var r = 0; r < b.rows.length; r++) {
+          body += '<tr>';
+          for (var c2 = 0; c2 < b.rows[r].length; c2++) {
+            body += '<td style="' + th.td + '">' + renderInline(WeMarkdown.parseInline(b.rows[r][c2]), th) + '</td>';
+          }
+          body += '</tr>';
+        }
+        return '<table style="' + th.table + '"><thead>' + h + '</thead><tbody>' + body + '</tbody></table>';
+      }
+
+      case 'image': {
+        var cap = b.alt ? '<p style="' + th.caption + '">' + esc(b.alt) + '</p>' : '';
+        return '<section style="' + th.imgWrap + '"><img src="' + esc(b.src) + '" style="' + th.img + '"/>' + cap + '</section>';
+      }
+
+      case 'divider':
+        return '<section style="' + (th.divider[b.style] || th.divider.line) + '"></section>';
+
+      case 'deco': {
+        var fn = WeDecorations.getFn(b.id);
+        if (!fn) return '';
+        var dwrap = b.align === 'left' ? th.decoWrapLeft : (b.align === 'right' ? th.decoWrapRight : th.decoWrap);
+        return '<section style="' + dwrap + '">' + decoAlign(fn(th.colors.main, th.colors.line), b.align) + '</section>';
+      }
+
+      case 'box': {
+        var kind = b.kind || 'card';
+        var boxSt = th.box[kind] || th.box.card;
+        var txtSt = th.boxText[kind] || '';
+        var kids = '';
+        for (var k = 0; k < b.blocks.length; k++) {
+          kids += renderBlock(b.blocks[k], th, { inBox: true, last: (k === b.blocks.length - 1), boxText: txtSt });
+        }
+        return '<section style="' + boxSt + '">' + kids + '</section>';
+      }
+
+      default:
+        return '';
+    }
+  }
+
+  // 取某段样式里除 margin 之外的部分（用于容器内重写间距）
+  function baseOf(style) {
+    return style.replace(/margin:[^;]*;?/g, '').replace(/^\s+/, '');
+  }
+
+  // 防御：style 属性用双引号包裹，值里再出现双引号会提前截断属性，
+  // 导致该元素后面的所有样式全部失效。这里统一降级成单引号。
+  function sanitizeTheme(th) {
+    // 数组要整体保留（序号配色方案 palette 就是字符串数组）。
+    // 若按普通对象递归，会变成 {0:'#..',1:'#..'}，palette.length 丢失 → @auto 直接失效。
+    if (Array.isArray(th)) {
+      return th.map(function (v) { return (typeof v === 'string') ? v.replace(/"/g, "'") : v; });
+    }
+    var out = {}, k, v;
+    for (k in th) {
+      if (!Object.prototype.hasOwnProperty.call(th, k)) continue;
+      v = th[k];
+      if (typeof v === 'string') out[k] = v.replace(/"/g, "'");
+      else if (v && typeof v === 'object') out[k] = sanitizeTheme(v);
+      else out[k] = v;
+    }
+    return out;
+  }
+
+  // 详细版：同时返回块数组（含每块源文起始行），供体检定位使用
+  function renderDetailed(src, theme, opts) {
+    theme = sanitizeTheme(theme);
+    var blocks = WeMarkdown.parse(src);
+    var inner = renderBlocks(blocks, theme, { tag: !(opts && opts.tag === false) });
+    return {
+      html: '<section style="' + theme.page + '">' + inner + '</section>',
+      blocks: blocks
+    };
+  }
+
+  function render(src, theme, opts) {
+    return renderDetailed(src, theme, opts).html;
+  }
+
+  global.WeRender = { render: render, renderDetailed: renderDetailed, esc: esc, highlight: highlight };
+})(window);
+
+      /* ---- vendor/checker.js ---- */
+;
+/* ==========================================================
+ * checker.js —— 微信兼容性体检
+ * 扫描最终 HTML，找出会被微信过滤 / 失效的写法
+ * ========================================================== */
+(function (global) {
+  'use strict';
+
+  var RULES = [
+    {
+      id: 'class', level: 'error', re: /\sclass\s*=\s*["'][^"']*["']/gi,
+      msg: '存在 class 属性，微信会全部删除，依赖它的样式会失效',
+      fix: '改用内联 style'
+    },
+    {
+      id: 'id', level: 'error', re: /\sid\s*=\s*["'][^"']*["']/gi,
+      msg: '存在 id 属性，微信会删除（含 SVG 内部的 id）',
+      fix: '删除，或改用其他方式定位'
+    },
+    {
+      id: 'position', level: 'error', re: /position\s*:\s*(absolute|fixed|relative|sticky)/gi,
+      msg: '使用了 position 定位，微信会整条声明删除或失效',
+      fix: '改用 margin / padding / table 布局'
+    },
+    {
+      id: 'float', level: 'error', re: /float\s*:\s*(left|right)/gi,
+      msg: '使用了 float，公众号内行为不可预测',
+      fix: '改用 inline-block 或 table 布局'
+    },
+    {
+      id: 'flexgrid', level: 'warn', re: /display\s*:\s*(flex|grid)/gi,
+      msg: '使用了 flex / grid，公众号支持不稳定，可能塌成上下堆叠',
+      fix: '简单两栏可用 table，其余用 inline-block'
+    },
+    {
+      id: 'animation', level: 'error', re: /(animation\s*:|transition\s*:|@keyframes|@media|:hover|:active|::before|::after)/gi,
+      msg: '使用了动画 / 媒体查询 / 伪元素，微信完全没有对应机制',
+      fix: '删除，公众号只支持静态样式'
+    },
+    {
+      id: 'script', level: 'error', re: /<(script|iframe|link|form|input|button|select|textarea|video|audio|canvas)\b/gi,
+      msg: '包含微信不支持的标签',
+      fix: '替换为图片或纯文本'
+    },
+    {
+      id: 'event', level: 'error', re: /\son(click|load|error|mouseover|mouseout|change|focus|blur)\s*=/gi,
+      msg: '包含事件属性，会被安全过滤直接删除',
+      fix: '删除'
+    },
+    {
+      id: 'imgSrc', level: 'warn', re: /<img[^>]+src=["']([^"']+)["']/gi,
+      check: function (m) {
+        return !/^https?:\/\/mmbiz\.qpic\.cn/.test(m[1]) && !/^data:image\/svg/.test(m[1]);
+      },
+      msg: '图片不是微信图床地址，粘贴后大概率丢失',
+      fix: '先在公众号素材库上传，换成 mmbiz.qpic.cn 的链接'
+    },
+    {
+      id: 'imgBase64', level: 'warn', re: /<img[^>]+src=["']data:image\/(png|jpe?g|gif|webp)/gi,
+      msg: '图片是 base64 内联数据，微信不会保存',
+      fix: '上传素材库后替换链接'
+    },
+    {
+      id: 'link', level: 'warn', re: /<a[^>]+href=["']([^"']+)["']/gi,
+      check: function (m) {
+        return !/^https?:\/\/mp\.weixin\.qq\.com/.test(m[1]) && m[1].indexOf('#') !== 0;
+      },
+      msg: '正文外链会被清空，公众号只允许已发布文章 / 名片 / 小程序链接',
+      fix: '外链改放文末「阅读原文」'
+    },
+    {
+      id: 'svgSize', level: 'warn', re: /<svg(?![^>]*\swidth\s*=)[^>]*>/gi,
+      msg: 'SVG 缺少显式 width / height，iOS 上可能整个不显示',
+      fix: '给 svg 标签加 width 和 height 属性'
+    },
+    {
+      id: 'currentColor', level: 'error', re: /(currentColor|var\s*\()/gi,
+      msg: '使用了 currentColor 或 CSS 变量，微信无法解析',
+      fix: '改写成具体的 hex 颜色'
+    },
+    {
+      id: 'bgImage', level: 'warn', re: /background(-image)?\s*:[^;]*url\(/gi,
+      msg: '使用了背景图 URL，微信可能不加载',
+      fix: '改成 <img> 标签'
+    },
+    {
+      id: 'zIndex', level: 'warn', re: /z-index\s*:\s*(-?\d+)/gi,
+      msg: 'z-index 生效需要父级是 flex，普通块内无效',
+      fix: '删除'
+    },
+    {
+      id: 'customFont', level: 'warn', re: /@font-face|font-family\s*:\s*[^;]*(url\(|\.ttf|\.woff2?|\.otf)/gi,
+      msg: '引用了非系统字体，无法加载会回退默认字体',
+      fix: '只用系统字体，特殊字形做成图片'
+    },
+
+    /* ---- SVG SMIL 动效：能发布，但不能走「复制粘贴」这条投递链路 ---- */
+    {
+      id: 'smilPaste', level: 'warn', re: /<animate(?:Transform|Motion)?\b[^>]*>/gi,
+      msg: '检测到 SVG SMIL 动画：微信编辑器粘贴时会过滤掉，复制过去只剩静态图',
+      fix: '改用左栏「点击动效」导出代码，由 F12 → Edit as HTML 导入；或换回静态装饰'
+    },
+    {
+      id: 'svgRef', level: 'error', re: /(url\(#|href\s*=\s*["']#)/gi,
+      msg: 'SVG 内部引用（url(#id) / href="#id"）依赖 id，微信会整段剥离',
+      fix: '改成直接写死的图形与颜色，不用 defs / 渐变 / clipPath / mask'
+    },
+    {
+      id: 'svgStyle', level: 'error', re: /<style\b|<foreignObject\b/gi,
+      msg: 'SVG 内含 <style> 或 <foreignObject>，微信不会保留',
+      fix: '全部改成内联属性（fill / stroke / stroke-width）'
+    },
+    {
+      id: 'smilIdRef', level: 'error', re: /\sbegin\s*=\s*["']\s*[\w-]+\.(click|touchstart|mouseover)/gi,
+      msg: 'SMIL begin 引用了元素 id，微信删掉 id 后触发会失效',
+      fix: '只写事件名，例如 begin="touchstart;click"'
+    }
+  ];
+
+  /* ==========================================================
+   * 体积测量 —— 复制到公众号前的容量体检
+   * 公众号编辑器保存正文有硬上限（实测约 10 MB），超了直接提示「超过 10 兆」保存失败。
+   * 这里按 UTF-8 字节估算最终进剪贴板的那份 HTML，并拆成
+   * 「装饰 / 图形 SVG」「图片」「正文文字」「标签与内联样式」四块，
+   * 让用户在复制前就知道配额被什么吃掉了。
+   * 纯文本实现（不依赖 DOM），Node 冒烟里也能直接跑。
+   * ========================================================== */
+  var LIMIT_BYTES = 10 * 1024 * 1024;      // 微信编辑器实测保存上限
+  var SAFE_RATIO = 0.6;                    // < 60% 安全
+  var DANGER_RATIO = 0.8;                  // >= 80% 极可能保存失败
+  // 单块 SVG 分级（依据 2026-11 实测：内置装饰 231~542 B，正文 1.25 万字仅 356 KB，
+  // 所以体积几乎全由自定义 SVG 决定）。8 KB 以下 1280 块才到 10 MB，可以不管。
+  var SVG_OK = 8 * 1024;
+  var SVG_WARN = 32 * 1024;
+  var SVG_HEAVY = 128 * 1024;
+
+  // 手写 UTF-8 字节数：TextEncoder 在部分环境不可用，且这里要能跑在 Node 里
+  function utf8Bytes(s) {
+    var n = 0;
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      if (c < 0x80) n += 1;
+      else if (c < 0x800) n += 2;
+      else if (c >= 0xd800 && c <= 0xdbff) { n += 4; i++; }  // 代理对（emoji 等）按 4 字节
+      else n += 3;
+    }
+    return n;
+  }
+
+  // 用栈匹配取出「顶层」<svg>…</svg>（嵌套 svg 不重复计算）
+  function svgBlocks(s) {
+    var re = /<svg\b[^>]*?(\/?)>|<\/svg\s*>/gi, m;
+    var depth = 0, start = -1, out = [];
+    while ((m = re.exec(s)) !== null) {
+      if (m[0].charAt(1) === '/') {                 // </svg>
+        if (depth > 0) {
+          depth--;
+          if (depth === 0 && start >= 0) {
+            out.push({ html: s.slice(start, m.index + m[0].length), at: start });
+            start = -1;
+          }
+        }
+      } else if (m[1] === '/') {                    // <svg … />
+        if (depth === 0) out.push({ html: m[0], at: m.index });
+      } else {
+        if (depth === 0) start = m.index;
+        depth++;
+      }
+    }
+    return out;
+  }
+
+  function sizeRisk(bytes) {
+    var r = bytes / LIMIT_BYTES;
+    if (r >= DANGER_RATIO) return 'danger';
+    if (r >= SAFE_RATIO) return 'warn';
+    return 'ok';
+  }
+
+  /* 单块体积分级：绝对阈值 + 占总体积比例，两种都要看。
+   * 只按绝对值会漏掉「3 块 2 MB 的怪物体」，只按比例会把小文章里的普通装饰夸大。 */
+  function blockLevel(bytes, total) {
+    var share = total ? bytes / total : 0;
+    if (bytes >= SVG_HEAVY || (bytes >= SVG_WARN && share >= 0.25)) return 'heavy';
+    if (bytes >= SVG_WARN || (bytes >= SVG_OK && share >= 0.1)) return 'warn';
+    return '';
+  }
+
+  function measure(html) {
+    var s = String(html || '');
+    var total = utf8Bytes(s);
+    var blocks = svgBlocks(s), i, b;
+    var svgBytes = 0, svgMax = 0, svgBig = 0, svgHeavy = 0, top = [];
+
+    for (i = 0; i < blocks.length; i++) {
+      b = utf8Bytes(blocks[i].html);
+      svgBytes += b;
+      var lv = blockLevel(b, total);
+      if (lv === 'heavy') svgHeavy++;
+      else if (lv === 'warn') svgBig++;
+      if (b > svgMax) svgMax = b;
+      top.push({
+        kind: 'svg', bytes: b, no: i + 1,
+        at: s.length ? blocks[i].at / s.length : 0,
+        level: lv
+      });
+    }
+
+    var imgRe = /<img\b[^>]*>/gi, im;
+    var imgBytes = 0, base64Bytes = 0, imgCount = 0;
+    while ((im = imgRe.exec(s)) !== null) {
+      imgCount++;
+      imgBytes += utf8Bytes(im[0]);
+      var src = /src\s*=\s*["']([^"']*)["']/i.exec(im[0]);
+      if (src && /^data:/i.test(src[1])) {
+        var bb = utf8Bytes(src[1]);
+        base64Bytes += bb;
+        top.push({ kind: 'base64', bytes: bb, no: imgCount, at: im.index / (s.length || 1), level: 'heavy' });
+      }
+    }
+
+    var textBytes = utf8Bytes(s.replace(/<[^>]+>/g, ''));
+    var styleBytes = Math.max(0, total - svgBytes - imgBytes - textBytes);
+
+    top.sort(function (a, b2) { return b2.bytes - a.bytes; });
+
+    return {
+      bytes: total,
+      limit: LIMIT_BYTES,
+      ratio: total / LIMIT_BYTES,
+      risk: sizeRisk(total),
+      svg: { bytes: svgBytes, count: blocks.length, max: svgMax, big: svgBig, heavy: svgHeavy },
+      img: { bytes: imgBytes, count: imgCount, base64: base64Bytes },
+      text: { bytes: textBytes },
+      style: { bytes: styleBytes },
+      top: top.slice(0, 5),
+      bigCount: svgBig + svgHeavy
+    };
+  }
+
+  function fmtBytes(n) {
+    if (n >= 1024 * 1024) return (Math.round(n / 1024 / 102.4) / 10) + ' MB';
+    if (n >= 1024) return Math.round(n / 1024) + ' KB';
+    return n + ' B';
+  }
+
+  function check(html) {
+    var issues = [];
+    for (var i = 0; i < RULES.length; i++) {
+      var r = RULES[i];
+      r.re.lastIndex = 0;
+      var m, hits = 0, sample = '';
+      while ((m = r.re.exec(html)) !== null) {
+        if (r.check && !r.check(m)) continue;
+        hits++;
+        if (!sample) sample = m[0].length > 46 ? m[0].slice(0, 46) + '...' : m[0];
+        if (r.re.lastIndex === m.index) r.re.lastIndex++; // 防空匹配死循环
+      }
+      if (hits) issues.push({ id: r.id, level: r.level, count: hits, msg: r.msg, fix: r.fix, sample: sample });
+    }
+
+    var order = { error: 0, warn: 1, info: 2 };
+    issues.sort(function (a, b) { return order[a.level] - order[b.level]; });
+
+    // 统计
+    var text = html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    var imgCount = (html.match(/<img\b/gi) || []).length;
+
+    return {
+      issues: issues,
+      stats: {
+        chars: text.length,
+        images: imgCount,
+        minutes: Math.max(1, Math.round(text.length / 400)), // 中文约 400 字/分钟
+        size: measure(html)
+      }
+    };
+  }
+
+  var RULE_BY_ID = {};
+  for (var ri = 0; ri < RULES.length; ri++) RULE_BY_ID[RULES[ri].id] = RULES[ri];
+
+  /* 用同一条规则检测一个 HTML 片段命中了多少次。
+   * 供「体检定位」判断某条问题落在哪个块上（逐块重新匹配，比按字符偏移更可靠）。 */
+  function countIn(id, frag) {
+    var r = RULE_BY_ID[id];
+    if (!r) return 0;
+    var s = String(frag || '');
+    r.re.lastIndex = 0;
+    var m, n = 0;
+    while ((m = r.re.exec(s)) !== null) {
+      if (!(r.check && !r.check(m))) n++;
+      if (r.re.lastIndex === m.index) r.re.lastIndex++; // 防空匹配死循环
+    }
+    return n;
+  }
+
+  global.WeChecker = {
+    check: check,
+    countIn: countIn,
+    hasRule: function (id) { return !!RULE_BY_ID[id]; },
+    measure: measure,
+    formatBytes: fmtBytes,
+    limits: {
+      bytes: LIMIT_BYTES,
+      safe: SAFE_RATIO,
+      danger: DANGER_RATIO,
+      svgOk: SVG_OK,
+      svgWarn: SVG_WARN,
+      svgHeavy: SVG_HEAVY
+    }
+  };
+})(window);
+
+      /* ---- vendor/templates.js ---- */
+;
+/* ==========================================================
+ * templates.js —— 整篇模板库
+ *
+ * 每个模板 = 一篇完整文章（md）+ 专属主题配色（base）+ 偏好（字号 / 序号配色）。
+ * 应用模板时：注册「模板·XX风」自定义主题与配色方案 → 切换偏好 → 新建草稿载入文章。
+ *
+ * 内置 5 套风格：炫酷 / 可爱 / 商务 / 科技 / 简洁。
+ * 文章内容统一为「介绍并引导使用本排版工具」，入口信息用占位写法，
+ * 用户拿到后自行替换成自己的关注引导。
+ * ========================================================== */
+(function (global) {
+  'use strict';
+
+  var TEMPLATES = [
+
+    /* ---------------- 1. 炫酷风 ---------------- */
+    {
+      id: 'cool',
+      name: '炫酷风',
+      tag: '炫酷',
+      title: '排版，是让读者读下去的第一道门槛',
+      desc: '电光紫撞色，强节奏排版，多色序号与行内标记密集展示，适合干货清单、效率工具类内容。',
+      size: 15,
+      base: { main: '#7048e8', text: '#2d2438', textSub: '#8b82a0', line: '#e5e0f2', bgSoft: '#f7f5fc', codeBg: '#241b3e', tip: '#7048e8', warn: '#f59f00', danger: '#e8590c', lh: 1.8, ls: 0.4 },
+      override: {
+        h2: 'margin:30px 0 14px;font-size:19px;font-weight:bold;color:%TEXT_STRONG%;line-height:1.5;border-bottom:3px solid %MAIN%;display:inline-block;padding-bottom:6px;',
+        h3: 'margin:24px 0 12px;font-size:16px;font-weight:bold;color:%MAIN%;line-height:1.5;'
+      },
+      colors: ['#7048e8', '#e64980', '#f59f00', '#12b886'],
+      md: [
+        '> 排版不是花架子，是让读者愿意读下去的第一道门槛。',
+        '',
+        '## :deco[sparkle]: 为什么你的文章总被划走',
+        '',
+        '同样一篇干货，有人发出去 :color[@1:阅读量破万]:，有人发出去 :color[@2:寥寥几十]:。差别往往不在内容，而在 :bg[@3:第一眼观感]:——密密麻麻的黑字、毫无层次的段落，读者还没开始读就已经累了。',
+        '',
+        '公众号后台编辑器只给了你字号、加粗、颜色几个按钮，想做点花样？基本没门。但微信正文其实 :ul[@4:完整支持内联样式]:，限制你的只是那个简陋的编辑框。',
+        '',
+        '::: deco dividerStar',
+        ':::',
+        '',
+        '## :no[circle@1:01]: 这个工具做了什么',
+        '',
+        '它把内联样式的完整能力还给你：用 :tag[@1:Markdown]: 写作，渲染时把每个元素的样式写死成内联 style，一键复制进公众号编辑器，粘贴即用。',
+        '',
+        ':kv[@2:原理|绕过编辑器 UI 限制]:，渲染引擎还是浏览器，能力上限一点没变。',
+        '',
+        '## :no[circle@2:02]: 三步上手',
+        '',
+        ':no[square@auto:1]: **写内容**——中栏直接敲 Markdown，或把网页 / Word 内容粘进来自动转换',
+        ':no[square@auto:2]: **挑风格**——顶栏切主题，左栏点元素，右栏实时看手机效果',
+        ':no[square@auto:3]: **一键复制**——点「复制到公众号」，后台 Ctrl+V，样式全带上',
+        '',
+        '::: tip',
+        '复制的是 :big[渲染结果]: 不是源码，粘进编辑器就是排好版的富文本，不用再调一次。',
+        ':::',
+        '',
+        '## :no[circle@3:03]: 几个让人上头的细节',
+        '',
+        '- :color[@1:彩色序号]: 六种样式，实心圆 / 方块 / 胶囊随便挑，颜色跟着配色方案走',
+        '- :color[@2:行内美化]: 彩色文字、淡底高亮、下划线、标签，关键词一眼就能扫到',
+        '- :color[@3:装饰元素]: 18 个内置 SVG，还能导入自己的，章节之间不再单调',
+        '- :color[@4:兼容性体检]: 16 条规则实时扫描，哪句会被微信过滤，点一下就定位到源码行',
+        '',
+        '::: deco star',
+        ':::',
+        '',
+        '## 最后说一句',
+        '',
+        '工具免费、零依赖、纯前端，数据都存在你自己浏览器里。想把它用起来，:bg[@1:后台回复「排版」]: 获取入口，或直接点击阅读原文。',
+        '',
+        '::: card',
+        '**觉得有用？** 点赞、在看、转发三连，下一篇拆解更多排版技巧。',
+        ':::'
+      ].join('\n')
+    },
+
+    /* ---------------- 2. 可爱风 ---------------- */
+    {
+      id: 'cute',
+      name: '可爱风',
+      tag: '可爱',
+      title: '这个排版小工具，也太好用了吧',
+      desc: '粉橘暖调，软萌语气，大量装饰图标与胶囊标签，适合生活分享、种草、亲子、情感类内容。',
+      size: 15,
+      base: { main: '#f0839e', text: '#5c4450', textSub: '#c09aa8', line: '#fbe3ea', bgSoft: '#fff5f8', codeBg: '#5c4450', tip: '#f0839e', warn: '#f5b041', danger: '#e8734a', lh: 1.9, ls: 0.5 },
+      override: {
+        h2: 'margin:30px 0 14px;font-size:17px;font-weight:bold;color:%MAIN%;line-height:1.5;padding:8px 14px;background-color:%BG_SOFT%;border-radius:18px;',
+        h3: 'margin:24px 0 12px;font-size:15px;font-weight:bold;color:%TEXT_STRONG%;line-height:1.5;border-left:3px solid %MAIN_SOFT%;padding-left:9px;'
+      },
+      colors: ['#f0839e', '#f5b041', '#7fc8a9', '#8fb8de'],
+      md: [
+        '> 好看的排版，是送给读者的一份小礼物呀。',
+        '',
+        '## :deco[flower]: 哈喽，今天想给你安利一个小工具',
+        '',
+        '你有没有过这样的时刻：辛辛苦苦写完一篇文章，结果往公众号一贴，:color[@1:黑压压一片]:，连自己都看不下去？',
+        '',
+        '别急，今天这个 :bg[@2:排版小助手]:，就是来拯救你的～它能把你的 Markdown 文字，变成 :ul[@3:漂漂亮亮]: 的公众号文章，重点是——:tag[@4:超简单]:！',
+        '',
+        '::: deco dividerFlower',
+        ':::',
+        '',
+        '## :deco[heart]: 它能帮你做什么',
+        '',
+        ':no[soft@1:01]: **一键变美**——写好 Markdown，点一下「复制到公众号」，排版自动搞定',
+        ':no[soft@2:02]: **风格多多**——可爱、商务、科技、极简，总有一款戳中你',
+        ':no[soft@3:03]: **小装饰超可爱**——星星、花花、爱心，想让哪里萌就放哪里',
+        ':no[soft@4:04]: **贴心体检**——哪句话可能发不出去，它会悄悄提醒你',
+        '',
+        '::: deco heart',
+        ':::',
+        '',
+        '## :deco[leaf]: 三步就能学会',
+        '',
+        ':no[tag@auto:第一步]: 在中间那栏写下你的文字，就像平时写笔记一样',
+        ':no[tag@auto:第二步]: 右边会实时变成手机里的样子，喜欢就继续，不喜欢就换个主题',
+        ':no[tag@auto:第三步]: 点最上面的「复制到公众号」，去后台粘贴，完成～',
+        '',
+        '::: tip',
+        '完全 :big[不用学代码]: 哦，会用微信就会用它。粘贴进去的已经是排好版的样子啦。',
+        ':::',
+        '',
+        '## :deco[snow]: 我最喜欢的几个小功能',
+        '',
+        '- :color[@1:彩色小标签]: 把关键词装进圆滚滚的胶囊里，可爱又醒目',
+        '- :color[@2:淡底高亮]: 给重要的句子铺一层软软的底色',
+        '- :color[@3:分割线装饰]: 章节之间放一朵小花，文章立刻有呼吸感',
+        '- :color[@4:多色序号]: 一二三四各一个颜色，清单再也不无聊',
+        '',
+        '::: deco dividerLeaf',
+        ':::',
+        '',
+        '## 写在最后',
+        '',
+        '这个工具是 :bg[@1:免费]: 的，也不用安装，打开就能用。想要入口的话，:color[@2:后台回复「排版」]: 就可以啦，或者直接戳文末的阅读原文～',
+        '',
+        '::: card',
+        '**喜欢的话**，给我点个 :color[@1:赞]: 和 :color[@3:在看]: 吧，你的鼓励是我更新的动力呀～',
+        ':::'
+      ].join('\n')
+    },
+
+    /* ---------------- 3. 商务风 ---------------- */
+    {
+      id: 'biz',
+      name: '商务风',
+      tag: '商务',
+      title: '公众号排版效率工具：让专业内容专业呈现',
+      desc: '藏青主色，专业克制，表格与提示框清晰呈现，适合行业报告、产品介绍、企业公众号。',
+      size: 15,
+      base: { main: '#2f54eb', text: '#333a45', textSub: '#8a92a3', line: '#e3e7ef', bgSoft: '#f5f7fb', codeBg: '#2b3446', tip: '#2f54eb', warn: '#d9962b', danger: '#c94f4f', lh: 1.8, ls: 0.3 },
+      override: {
+        h2: 'margin:30px 0 14px;font-size:18px;font-weight:bold;color:%TEXT_STRONG%;line-height:1.5;border-left:5px solid %MAIN%;padding-left:12px;',
+        h3: 'margin:24px 0 12px;font-size:16px;font-weight:bold;color:%TEXT_STRONG%;line-height:1.5;padding-left:11px;border-left:2px solid %LINE%;'
+      },
+      colors: ['#2f54eb', '#d9962b', '#3d9e63', '#8a5aa8'],
+      md: [
+        '> 专业的内容，值得专业的呈现。',
+        '',
+        '## 内容质量之外，排版是被忽视的竞争力',
+        '',
+        '在企业公众号运营中，内容质量固然重要，但 :color[@1:信息呈现方式]: 同样直接影响读者的阅读完成率。一篇结构清晰、重点突出的文章，其传播效率往往显著高于未经排版的长文。',
+        '',
+        '然而，公众号后台编辑器仅提供字号、加粗、颜色等基础功能，难以满足 :bg[@2:结构化表达]: 的需求——提示框、数据表格、分级序号等常见排版元素，都无法直接实现。',
+        '',
+        '::: divider bold',
+        ':::',
+        '',
+        '## 解决方案：Markdown 驱动的排版工具',
+        '',
+        '本工具的定位是：用 :kv[@1:写作方式|Markdown]: 完成内容，由系统自动生成符合公众号规范的内联样式富文本，一键复制即可使用。',
+        '',
+        '::: tip',
+        '**核心价值**：不改变微信的渲染机制，而是将完整的内联样式能力前置到写作环节，规避编辑器的功能限制。',
+        ':::',
+        '',
+        '## 核心能力一览',
+        '',
+        '| 能力 | 说明 | 适用场景 |',
+        '| --- | --- | --- |',
+        '| 主题系统 | 多套预设 + 自定义配色 | 品牌视觉统一 |',
+        '| 结构化容器 | 提示 / 警告 / 卡片 / 表格 | 报告与说明文档 |',
+        '| 彩色序号 | 六种样式，支持多色方案 | 流程与清单 |',
+        '| 兼容性体检 | 16 条规则实时校验 | 发布前质量把关 |',
+        '',
+        '## 标准使用流程',
+        '',
+        ':no[circle@auto:1]: **内容准备**——在中栏以 Markdown 撰写，支持粘贴网页或 Word 内容自动转换',
+        ':no[circle@auto:2]: **样式配置**——选择主题与字号，左栏插入所需结构元素',
+        ':no[circle@auto:3]: **预览校验**——右栏 375px 手机视口实时预览，体检面板排查兼容问题',
+        ':no[circle@auto:4]: **交付发布**——复制富文本至公众号后台，建议手机端二次确认',
+        '',
+        '::: warn',
+        '**注意事项**：正文图片需使用微信图床地址，外链图片粘贴后可能丢失；发布前请务必在手机端预览确认最终效果。',
+        ':::',
+        '',
+        '## 获取方式',
+        '',
+        '本工具为纯前端应用，零依赖、免安装，数据仅存储于本地浏览器。如需使用，请 :color[@1:后台回复「排版」]: 获取访问入口，或点击文末「阅读原文」。',
+        '',
+        '::: card',
+        '如本工具对您的内容运营有所帮助，欢迎 **点赞、在看、转发**，也欢迎在后台留言反馈使用建议。',
+        ':::'
+      ].join('\n')
+    },
+
+    /* ---------------- 4. 科技风 ---------------- */
+    {
+      id: 'tech',
+      name: '科技风',
+      tag: '科技',
+      title: '用 Markdown 搞定公众号排版：原理与上手',
+      desc: '青蓝主色配深色代码块，极客口吻，代码与参数对照表突出，适合技术教程、产品评测、开发者内容。',
+      size: 15,
+      base: { main: '#00b8d4', text: '#2c3e44', textSub: '#7a9ba3', line: '#dcebee', bgSoft: '#f2fafb', codeBg: '#1a2b33', tip: '#00b8d4', warn: '#e8a33d', danger: '#e05c5c', lh: 1.75, ls: 0.3 },
+      override: {
+        h2: 'margin:30px 0 14px;font-size:18px;font-weight:bold;color:%TEXT_STRONG%;line-height:1.5;padding:8px 12px;background-color:%BG_SOFT%;border-left:4px solid %MAIN%;',
+        h3: 'margin:24px 0 12px;font-size:16px;font-weight:bold;color:%TEXT_STRONG%;line-height:1.5;border-bottom:1px dashed %MAIN_SOFT%;padding-bottom:5px;'
+      },
+      colors: ['#00b8d4', '#3d7fb8', '#3d9e63', '#e8a33d'],
+      md: [
+        '> 工欲善其事，必先利其器。',
+        '',
+        '## 一个被低估的排版痛点',
+        '',
+        '写技术文章的人大概都遇到过：代码块没高亮、提示框做不出来、想给步骤加个彩色序号都得手动调半天。公众号编辑器的能力，实在配不上开发者的表达需求。',
+        '',
+        '本质原因是：编辑器只开放了内联样式的 :color[@1:极小子集]:，但微信正文渲染其实 :bg[@2:完整支持内联样式]:。限制来自 UI，不来自渲染引擎。',
+        '',
+        '::: deco dividerWave',
+        ':::',
+        '',
+        '## 解决思路：把样式写死成内联',
+        '',
+        '这个工具的做法很直接——用 Markdown 写作，渲染时给每个元素写死内联 style，再通过剪贴板交付。整条链路如下：',
+        '',
+        '```text',
+        'Markdown 源文本',
+        '   ↓  parse()    解析成 AST',
+        '   ↓  render()   套主题，写死内联 style',
+        '   ↓  clipboard  同时写 text/html + text/plain',
+        '   ↓  Ctrl+V     微信白名单过滤 → 正文 DOM',
+        '```',
+        '',
+        ':kv[@3:关键点|渲染引擎仍是浏览器]:，能力上限没变，只是绕过了编辑器的 UI 限制。',
+        '',
+        '## 微信兼容性：哪些能留，哪些会被删',
+        '',
+        '| 写法 | 结果 | 说明 |',
+        '| --- | --- | --- |',
+        '| 内联 style | 保留 | 唯一的样式载体 |',
+        '| class / id | 剥离 | 会被完全删除 |',
+        '| position / float | 剥离 | 整条声明失效 |',
+        '| 外链图片 | 丢失 | 需用微信图床 |',
+        '',
+        '工具内置 :color[@4:16 条体检规则]:，渲染后实时扫描，命中即提示，还能 :ul[@1:一键定位到源码行]:。',
+        '',
+        '::: tip',
+        '**工程细节**：体检定位不用字符偏移，而是逐块重新匹配——因为浏览器重新序列化 HTML 会改变实体长度，按偏移映射必然错位。',
+        ':::',
+        '',
+        '## 上手成本：约等于零',
+        '',
+        ':no[square@auto:1]: 中栏写 Markdown，或直接粘贴已有内容自动转换',
+        ':no[square@auto:2]: 顶栏切主题，左栏插元素，右栏实时预览',
+        ':no[square@auto:3]: 点「复制到公众号」，后台粘贴，收工',
+        '',
+        '纯前端、零依赖、免安装，数据存本地浏览器。想体验的话，:color[@2:后台回复「排版」]: 获取入口，或点阅读原文。',
+        '',
+        '::: card',
+        '**如果帮到你**，点赞、在看、转发支持一下，后续会分享更多效率工具。',
+        ':::'
+      ].join('\n')
+    },
+
+    /* ---------------- 5. 简洁风 ---------------- */
+    {
+      id: 'clean',
+      name: '简洁风',
+      tag: '简洁',
+      title: '排版的本质，是克制',
+      desc: '近墨主色，大留白，引用与分割线克制点缀，适合随笔、观点文章、深度阅读类内容。',
+      size: 16,
+      base: { main: '#333333', text: '#333333', textSub: '#999999', line: '#e8e8e8', bgSoft: '#f7f7f7', codeBg: '#242424', tip: '#333333', warn: '#999999', danger: '#666666', lh: 1.9, ls: 0.5 },
+      override: {
+        h2: 'margin:36px 0 16px;font-size:19px;font-weight:bold;color:%TEXT_STRONG%;line-height:1.5;padding-bottom:9px;border-bottom:1px solid %LINE%;',
+        h3: 'margin:26px 0 12px;font-size:16px;font-weight:bold;color:%TEXT_STRONG%;line-height:1.5;'
+      },
+      colors: ['#333333', '#666666', '#999999', '#444444'],
+      md: [
+        '> 少即是多。',
+        '',
+        '## 排版的本质，是克制',
+        '',
+        '很多人以为排版就是堆效果：五颜六色的标题、花哨的分割线、满屏的动效。结果读者没记住内容，只记住了杂乱。',
+        '',
+        '好的排版恰恰相反。它做的是 :color[@1:减法]:——用留白分隔段落，用字重区分层次，用极少的点缀点到为止。读者读完了，甚至没意识到排版的存在。',
+        '',
+        '::: divider short',
+        ':::',
+        '',
+        '## 一个顺手的工具',
+        '',
+        '如果你也认同这种克制的美学，这个排版工具或许合你口味。',
+        '',
+        '它用 Markdown 写作，一键生成公众号可用的富文本。没有多余的按钮，没有花哨的弹窗，只有三栏：左边选元素，中间写字，右边看效果。',
+        '',
+        '::: tip',
+        '它不替你做设计决定，只是把你写下的结构，干净地呈现出来。',
+        ':::',
+        '',
+        '## 用起来很简单',
+        '',
+        ':no[plain@auto:一]: 在中栏写下你的文字',
+        ':no[plain@auto:二]: 顶栏选一个主题，右栏实时预览',
+        ':no[plain@auto:三]: 点「复制到公众号」，去后台粘贴',
+        '',
+        '没有学习成本，会用 Markdown 就会用。不会也没关系，直接粘贴已有内容，它会自动转成 Markdown。',
+        '',
+        '::: divider short',
+        ':::',
+        '',
+        '## 一些细节',
+        '',
+        '- 数据存在你自己的浏览器里，不上传任何服务器',
+        '- 纯前端、零依赖，打开即用',
+        '- 内置兼容性体检，发布前帮你把一道关',
+        '',
+        '想试试的话，:color[@1:后台回复「排版」]:，或点文末阅读原文。',
+        '',
+        '> 愿你的文字，被认真地阅读。',
+        '',
+        '::: card',
+        '如果这篇文章让你有所收获，欢迎 **点赞、在看、转发**。',
+        ':::'
+      ].join('\n')
+    }
+  ];
+
+  var BY_ID = {};
+  for (var i = 0; i < TEMPLATES.length; i++) BY_ID[TEMPLATES[i].id] = TEMPLATES[i];
+
+  global.WeTemplates = {
+    list: TEMPLATES,
+    byId: function (id) { return BY_ID[id] || null; }
+  };
+})(window);
+
+      // vendor 的模块之间用「全局变量名」互相调用（render.js 里直接写 WeMarkdown / WeDecorations），
+      // 而沙箱 window 上的导出不会自动变成全局变量。所以在同一个作用域里补一层绑定。
+      const WeThemes = window.WeThemes
+      const WeMarkdown = window.WeMarkdown
+      const WeDecorations = window.WeDecorations
+      const WeRender = window.WeRender
+      const WeChecker = window.WeChecker
+      const WeTemplates = window.WeTemplates
+      return {
+        markdown: WeMarkdown,
+        render: WeRender,
+        themes: WeThemes,
+        checker: WeChecker,
+        decorations: WeDecorations,
+        templates: WeTemplates,
+      }
+    })()
+
+    const NS = 'dsh-wechat-typeset'
+    const ROUTE = '/dsh-wechat-typeset'
+    const PANEL_ID = 'dsh-wechat-typeset'
+    const CLIENT_BUILD = '0.3.0+build1'
+
+    const THEMES = [
+      { id: 'morandi', zh: '莫兰迪·雅', en: 'Morandi' },
+      { id: 'ink', zh: '极简·墨', en: 'Ink' },
+      { id: 'sand', zh: '暖砂·笺', en: 'Sand' },
+      { id: 'teal', zh: '松石·清', en: 'Teal' },
+    ]
+
+    const SIZES = [14, 15, 16, 17]
+
+    const SAMPLE = `# 标题：写给自己的第一行
+
+公众号后台只开放了字号、加粗、颜色这几个按钮，但**渲染端接受的样式远不止这些**。
+
+## 为什么值得折腾
+
+排版的目的不是好看，是让读者**读得下去**：
+
+- 段与段之间留出呼吸
+- 重点用颜色和留白强调，而不是满屏加粗
+- 长文用小标题切成能一口气读完的块
+
+行内还能再细一点：:color[@1:彩色文字]: 点出关键词，:bg[@2:淡底高亮]: 托住结论，:tag[@4:小标签]: 挂个分类。
+
+> 一句引用，用来把重要的话拎出来。
+
+::: tip
+提示框适合放补充说明。
+:::
+
+写完之后点「复制到公众号」，去后台 Ctrl+V 就行。
+`
+
+    /** 元素库：结构与文案取自项目本体的 ELEMENTS 表。{{sel}} 是选区占位符。 */
+    const ELEMENTS = [
+      {
+        group: '文本',
+        items: [
+          { name: '二级标题', md: '\n## 章节标题\n' },
+          { name: '三级标题', md: '\n### 小节标题\n' },
+          { name: '四级标题', md: '\n#### 段落小标题\n' },
+          { name: '正文段落', md: '\n正文段落内容\n' },
+          { name: '引用', md: '\n> 引用一句话，适合放金句或他人观点。\n' },
+          { name: '无序列表', md: '\n- 列表项一\n- 列表项二\n- 列表项三\n' },
+          { name: '有序列表', md: '\n1. 第一步\n2. 第二步\n3. 第三步\n' },
+        ],
+      },
+      {
+        group: '行内强调',
+        items: [
+          { name: '加粗', md: '**{{sel}}**', inline: true },
+          { name: '斜体', md: '*{{sel}}*', inline: true },
+          { name: '高亮', md: '=={{sel}}==', inline: true },
+          { name: '删除线', md: '~~{{sel}}~~', inline: true },
+          { name: '行内代码', md: '`{{sel}}`', inline: true },
+          { name: '链接', md: '[{{sel}}](https://mp.weixin.qq.com)', inline: true },
+        ],
+      },
+      {
+        group: '行内美化',
+        items: [
+          { name: '彩色文字', md: ':color[@1:{{sel}}]:', inline: true },
+          { name: '淡底高亮', md: ':bg[@2:{{sel}}]:', inline: true },
+          { name: '彩色下划线', md: ':ul[@3:{{sel}}]:', inline: true },
+          { name: '胶囊标签', md: ':tag[@4:{{sel}}]:', inline: true },
+          { name: '标签值对', ph: '标签', md: ':kv[@1:{{sel}}|值]:', inline: true },
+          { name: '放大一号', md: ':big[{{sel}}]:', inline: true },
+          { name: '缩小一号', md: ':small[{{sel}}]:', inline: true },
+          { name: '放大＋下划线', md: ':ul[@3::big[{{sel}}]:]:', inline: true },
+          { name: '上标', ph: '2', md: ':sup[{{sel}}]:', inline: true },
+          { name: '下标', ph: '2', md: ':sub[{{sel}}]:', inline: true },
+        ],
+      },
+      {
+        group: '序号标记',
+        items: [
+          { name: '带序号的标题', ph: '01', md: '\n## :no[circle:{{sel}}]: 章节标题\n' },
+          {
+            name: '多色序号组',
+            md:
+              '\n:no[circle@auto:01]: 第一条，序号自动换成方案第 1 色\n' +
+              ':no[circle@auto:02]: 第二条，自动换成第 2 色\n' +
+              ':no[circle@auto:03]: 第三条\n' +
+              ':no[circle@auto:04]: 第四条\n',
+          },
+          { name: '实心圆', ph: '01', md: ':no[circle:{{sel}}]:', inline: true },
+          { name: '淡色圆', ph: '02', md: ':no[soft:{{sel}}]:', inline: true },
+          { name: '空心圆', ph: '03', md: ':no[outline:{{sel}}]:', inline: true },
+          { name: '方块', ph: '04', md: ':no[square:{{sel}}]:', inline: true },
+          { name: '圆角色块', ph: '05', md: ':no[tag:{{sel}}]:', inline: true },
+          { name: '纯色数字', ph: '06', md: ':no[plain:{{sel}}]:', inline: true },
+        ],
+      },
+      {
+        group: '结构',
+        items: [
+          { name: '细线分割', md: '\n---\n' },
+          { name: '粗线分割', md: '\n::: divider bold\n:::\n' },
+          { name: '短横分割', md: '\n::: divider short\n:::\n' },
+          { name: '提示框', md: '\n::: tip\n这里放补充说明或 Tips。\n:::\n' },
+          { name: '警告框', md: '\n::: warn\n这里放需要注意的事项。\n:::\n' },
+          { name: '风险框', md: '\n::: danger\n这里放风险提示或易错点。\n:::\n' },
+          { name: '卡片容器', md: '\n::: card\n卡片内的内容。\n:::\n' },
+          { name: '表格', md: '\n| 项目 | 说明 | 备注 |\n| --- | --- | --- |\n| A | 内容 A | 正常 |\n| B | 内容 B | 注意 |\n' },
+        ],
+      },
+      {
+        group: '媒体',
+        items: [
+          { name: '图片', md: '\n![图片说明](https://mmbiz.qpic.cn/xxx/640?wx_fmt=jpeg)\n' },
+          { name: 'JS 代码块', md: '\n```js\nfunction hello() {\n  return "world";\n}\n```\n' },
+          { name: 'Python 代码块', md: '\n```python\ndef hello():\n    return "world"\n```\n' },
+        ],
+      },
+    ]
+
+    /** 模板片段：取自项目本体的 BUILTIN_SNIPPETS。 */
+    const SNIPPETS = [
+      { name: '开头引导语', md: '\n::: card\n**点击上方「蓝字」关注我们**\n\n设为星标，第一时间收到最新推送。\n:::\n' },
+      { name: '文末互动引导', md: '\n::: deco dividerDiamond\n:::\n\n::: tip\n如果这篇文章对你有帮助，欢迎 **点赞**、**在看**、**转发** 三连。\n:::\n' },
+      { name: '二维码卡片', md: '\n::: card\n**扫码关注，不迷路**\n\n长按识别下方二维码。\n\n![二维码](https://mmbiz.qpic.cn/你的二维码地址/640?wx_fmt=jpeg)\n:::\n' },
+      { name: '往期推荐', md: '\n## 往期推荐\n\n- [往期文章标题一](https://mp.weixin.qq.com)\n- [往期文章标题二](https://mp.weixin.qq.com)\n' },
+      { name: '作者卡片', md: '\n::: tip\n**关于作者**：在这里写一句话介绍自己。\n:::\n' },
+      { name: '金句卡片', md: '\n> 这里放一句全文最值得记住的话。\n' },
+      { name: '目录导读', md: '\n**本文目录**\n\n1. 第一部分：背景与现状\n2. 第二部分：核心问题\n3. 第三部分：方法与建议\n' },
+      { name: '下期预告', md: '\n::: warn\n**下期预告**：在这里预告下一篇的内容。\n:::\n' },
+    ]
+
+    /** 可机检的「AI 腔」特征：命中就给一条建议，不做改写。 */
+    const AI_RULES = [
+      { id: 'buzz', re: /(赋能|助力|深度融合|闭环|抓手|底层逻辑|护城河|颗粒度|方法论沉淀)/g, label: 'AI 高频词', hint: '换成具体动作或数字' },
+      { id: 'notonly', re: /不仅[^。！？\n]{0,40}(而且|更是|还|同时)/g, label: '「不仅…更是」句式', hint: '拆成两句，或直接说后半句' },
+      { id: 'triad', re: /(首先|第一)[，,：:]?[\s\S]{0,80}(其次|第二)[\s\S]{0,80}(最后|第三)/g, label: '三段式排比', hint: '改成两点或四点，三连最像模型' },
+      { id: 'conclusion', re: /(总而言之|综上所述|总的来说|in conclusion|to sum up)/gi, label: '套话式总结', hint: '结尾换成一句具体判断' },
+      { id: 'era', re: /(在当今|在这个[^，。\n]{0,10}(时代|环境)|随着[^，。\n]{0,12}的(快速|高速)发展)/g, label: '时代背景套话', hint: '从具体场景开头' },
+      { id: 'hope', re: /(希望(本文|这篇|以上)[^。\n]{0,12}(帮助|启发|价值))/g, label: '「希望本文…」', hint: '删掉，读者自己会判断' },
+      { id: 'delve', re: /\b(delve|ever-evolving|it'?s worth noting|moreover|furthermore|landscape of)\b/gi, label: '英文 AI 词', hint: '换成日常表达' },
+      { id: 'dash', re: /——/g, label: '破折号过多', hint: '超过 6 处，换逗号', threshold: 6 },
+      { id: 'exclaim', re: /[！!]/g, label: '感叹号过多', hint: '连续感叹号很像营销号', threshold: 5 },
+      { id: 'bold', re: /\*\*[^*\n]+\*\*/g, label: '加粗过多', hint: '重点超过 8 处等于没有重点', threshold: 8 },
+    ]
+
+    // ---------------------------------------------------------------- 字典
+    const DICT = {
+      zh: {
+        nav: '公众号排版',
+        title: '公众号排版',
+        subtitle: 'Markdown → 全内联样式富文本，粘贴即用',
+        theme: '主题',
+        template: '整篇模板',
+        templateNone: '选择…',
+        size: '字号',
+        palette: '序号配色',
+        more: '更多',
+        export: '导出备份',
+        import: '导入备份',
+        reset: '清空文稿',
+        rail: '元素',
+        railHide: '收起元素',
+        editor: '文稿',
+        preview: '预览（677px）',
+        placeholder: '把 Markdown 粘在这里，或点上面的「导入 .md / 导入 .html」。',
+        importMd: '导入 .md',
+        importHtml: '导入 .html',
+        sample: '示例文稿',
+        clear: '清空',
+        copy: '复制到公众号',
+        copied: '已复制 · 去后台 Ctrl+V',
+        copyFailed: '复制失败，试试手动全选预览',
+        copyTip: '去公众号后台 Ctrl+V。图片需要先在「素材库」上传，外链图片贴不进去。',
+        chars: '字',
+        bytes: '体积',
+        issues: '体检',
+        noIssues: '没有发现兼容性问题',
+        issueCount: (n) => `${n} 项需要看一眼`,
+        saving: '保存中…',
+        saved: '已保存',
+        close: '关闭',
+        closeHint: '回到对话（Esc）',
+        decoDivider: '分割线（自动补两侧线）',
+        elementsLib: '元素库',
+        syncOn: '同步滚动：开',
+        syncOff: '同步滚动：关',
+        templateDefault: '默认外观',
+        undo: '撤销',
+        undoHint: '撤销（Ctrl+Z）',
+        redoHint: '重做（Ctrl+Shift+Z）',
+        customDecos: '自定义装饰',
+        uploadSvg: '上传 SVG',
+        uploadSvgHint: '支持从网上下载的 SVG；会自动去掉 <script>、套好尺寸，{main} / {line} 会替换成主题色。',
+        decoBlock: '块级（独占一行）',
+        decoInline: '行内（跟随文字）',
+        remove: '删除',
+        pasteClipboard: '读剪贴板',
+        pasteHint: '把复制到的对话内容直接读进来',
+        exportHtml: '导出 HTML',
+        help: '帮助',
+        helpTitle: '三分钟上手',
+        aiTitle: '去 AI 味',
+        aiClean: '没检出明显的 AI 腔',
+        aiCount: (n) => `${n} 处 AI 腔`,
+        imgHint: (n) => `${n} 张图片：需先在素材库上传`,
+        snippets: '模板片段',
+        decos: '装饰元素',
+        onboardTitle: '三步把它用起来',
+        onboardStep1: '左边粘贴或写 Markdown（也可以导入 .md / .html）',
+        onboardStep2: '右上角选主题、字号、序号配色；想直接看效果就选一个整篇模板',
+        onboardStep3: '点「复制到公众号」，去后台 Ctrl+V',
+        onboardTip: '不需要账号、不需要 AppSecret——它只管把样式带进编辑器。',
+        onboardStart: '先载入示例',
+        onboardBlank: '从空白开始',
+        onboardPick: '或者挑一个整篇模板：',
+        onboardDismiss: '不再显示',
+        helpTips: [
+          '为什么复制能带样式：微信编辑器只开放几个按钮，但渲染端接受完整内联样式。',
+          '图片：外链图片贴不进去，需要先在公众号「素材库」上传，再在正文里插入。',
+          '代码块：微信对 pre 支持一般，长代码建议转成图片或表格。',
+          '结构体检：底部会提示段落过长、加粗过多这类问题。',
+          '去 AI 味：只标出特征，不改写；改写交给对话里的 Agent。',
+          '草稿会自动保存，重启 DSH 后还在；「更多」里可以导出/导入备份。',
+          '按 Esc 或右上角「关闭」回到对话。',
+        ],
+      },
+      en: {
+        nav: 'WeChat typeset',
+        title: 'WeChat typesetting',
+        subtitle: 'Markdown → fully inline-styled rich text, ready to paste',
+        theme: 'Theme',
+        template: 'Template',
+        templateNone: 'Pick…',
+        size: 'Size',
+        palette: 'Number colors',
+        more: 'More',
+        export: 'Export backup',
+        import: 'Import backup',
+        reset: 'Clear draft',
+        rail: 'Elements',
+        railHide: 'Hide elements',
+        editor: 'Draft',
+        preview: 'Preview (677px)',
+        placeholder: 'Paste Markdown here, or use “Import .md / .html”.',
+        importMd: 'Import .md',
+        importHtml: 'Import .html',
+        sample: 'Sample',
+        clear: 'Clear',
+        copy: 'Copy to WeChat',
+        copied: 'Copied · paste into the editor',
+        copyFailed: 'Copy failed — select the preview manually',
+        copyTip: 'Paste into the WeChat editor. Images must be uploaded to the account’s material library first.',
+        chars: 'chars',
+        bytes: 'size',
+        issues: 'Checks',
+        noIssues: 'No compatibility issues found',
+        issueCount: (n) => `${n} thing(s) to look at`,
+        saving: 'Saving…',
+        saved: 'Saved',
+        close: 'Close',
+        closeHint: 'Back to the conversation (Esc)',
+        decoDivider: 'Divider (auto side lines)',
+        elementsLib: 'Elements',
+        syncOn: 'Sync scroll: on',
+        syncOff: 'Sync scroll: off',
+        templateDefault: 'Default look',
+        undo: 'Undo',
+        undoHint: 'Undo (Ctrl+Z)',
+        redoHint: 'Redo (Ctrl+Shift+Z)',
+        customDecos: 'Custom decorations',
+        uploadSvg: 'Upload SVG',
+        uploadSvgHint: 'Any SVG downloaded from the web; <script> is stripped, size is fitted, {main} / {line} become theme colors.',
+        decoBlock: 'Block (own line)',
+        decoInline: 'Inline (follows text)',
+        remove: 'Remove',
+        pasteClipboard: 'Read clipboard',
+        pasteHint: 'Bring copied conversation text straight in',
+        exportHtml: 'Export HTML',
+        help: 'Help',
+        helpTitle: 'Three-minute start',
+        aiTitle: 'AI smell',
+        aiClean: 'No obvious AI tells',
+        aiCount: (n) => `${n} AI tell(s)`,
+        imgHint: (n) => `${n} image(s): upload to the material library first`,
+        snippets: 'Snippets',
+        decos: 'Decorations',
+        onboardTitle: 'Three steps',
+        onboardStep1: 'Paste or write Markdown on the left (or import .md / .html)',
+        onboardStep2: 'Pick a theme, size and number palette; or load a full template',
+        onboardStep3: 'Hit “Copy to WeChat”, then paste into the editor',
+        onboardTip: 'No account, no AppSecret — it only carries styles into the editor.',
+        onboardStart: 'Load the sample',
+        onboardBlank: 'Start blank',
+        onboardPick: 'Or pick a full template:',
+        onboardDismiss: 'Don’t show again',
+        helpTips: [
+          'Why copying keeps styles: the editor exposes few buttons, but rendering accepts full inline CSS.',
+          'Images: external links cannot be pasted; upload them to the material library first.',
+          'Code blocks: WeChat handles <pre> poorly; consider an image or a table.',
+          'Checks: the footer flags long paragraphs and too much bold.',
+          'AI smell: only flags traits; rewriting is left to the agent.',
+          'Drafts are saved locally; “More” exports and imports a backup.',
+          'Press Esc or “Close” to return to the conversation.',
+        ],
+      },
+    }
+
+    function currentLang() {
+      return typeof navigator !== 'undefined' && /^zh/i.test(navigator.language || '') ? 'zh' : 'en'
+    }
+
+    function fallbackT(key, params) {
+      const dict = DICT[currentLang()]
+      const value = dict[key] ?? DICT.en[key] ?? key
+      return typeof value === 'function' ? value(params) : value
+    }
+
+    function translator(props) {
+      const fromHost = props && typeof props.t === 'function' ? props.t : null
+      return (key, params) => {
+        if (fromHost) {
+          try {
+            const v = fromHost(key, params)
+            if (v && v !== key) return v
+          } catch {
+            /* 退回本地字典 */
+          }
+        }
+        return fallbackT(key, params)
+      }
+    }
+
+    // ---------------------------------------------------------------- 主题 / 渲染 / 体检
+    function paletteList() {
+      try {
+        const palettes = vendor.themes.palettes || {}
+        const order = vendor.themes.paletteOrder || Object.keys(palettes)
+        return order
+          .map((id) => {
+            const item = palettes[id]
+            return item ? { id, name: item.name || id, colors: item.colors || [] } : null
+          })
+          .filter(Boolean)
+      } catch {
+        return []
+      }
+    }
+
+    /**
+     * 照抄项目本体的 currentTheme()：深拷贝主题 → 改字号 → 挂序号配色。
+     * 直接改主题模板里的 font-size，比事后替换渲染结果干净。
+     */
+    function buildTheme(options) {
+      const { themeId, size, paletteId, template } = options
+      let th
+      if (template) {
+        try {
+          th = vendor.themes.resolve(template.base, template.override)
+        } catch {
+          th = null
+        }
+      }
+      if (!th) {
+        try {
+          th = vendor.themes.get(themeId)
+        } catch {
+          th = vendor.themes.get('morandi')
+        }
+      }
+      th = JSON.parse(JSON.stringify(th))
+      if (size && size !== 15) {
+        const s = `${size}px`
+        for (const key of ['page', 'p', 'li']) {
+          if (typeof th[key] === 'string') th[key] = th[key].replace(/font-size:\s*\d+px/, `font-size:${s}`)
+        }
+      }
+      const palettes = paletteList()
+      const palette = palettes.find((item) => item.id === paletteId) || palettes[0]
+      th.palette = palette ? palette.colors.slice() : []
+      return th
+    }
+
+    function renderArticle(markdown, theme) {
+      try {
+        const html = vendor.render.render(markdown || '', theme, {})
+        let issues = []
+        try {
+          const result = vendor.checker.check(html)
+          issues = Array.isArray(result?.issues) ? result.issues : []
+        } catch {
+          issues = []
+        }
+        return { html, issues, error: '' }
+      } catch (error) {
+        return { html: '', issues: [], error: error instanceof Error ? error.message : String(error) }
+      }
+    }
+
+    function measureOf(html) {
+      try {
+        return vendor.checker.measure(html)
+      } catch {
+        return { bytes: 0, limit: 10 * 1024 * 1024, ratio: 0, risk: 'ok', svg: {}, img: {}, text: {}, style: {}, top: [] }
+      }
+    }
+
+    /** 悬停时看得到的体积明细：总量、四类分项、偏大块及其在正文中的位置。 */
+    function volumeDetail(volume, t) {
+      try {
+        const fmt = vendor.checker.formatBytes
+        const zh = currentLang() === 'zh'
+        const svg = volume.svg || {}
+        const img = volume.img || {}
+        const lines = [
+          `${zh ? '总量' : 'total'} ${fmt(volume.bytes)} / ${fmt(volume.limit)} · ${Math.round(volume.ratio * 100)}%`,
+          `${zh ? '装饰 SVG' : 'decor SVG'} ${fmt(svg.bytes || 0)}（${svg.count || 0} ${zh ? '块，最大' : 'blocks, max'} ${fmt(svg.max || 0)}）`,
+          `${zh ? '图片' : 'images'} ${img.count || 0} ${zh ? '张' : ''} ${fmt(img.bytes || 0)}`,
+          `${zh ? '正文' : 'text'} ${fmt(volume.text?.bytes || 0)}`,
+          `${zh ? '标签样式' : 'styles'} ${fmt(volume.style?.bytes || 0)}`,
+        ]
+        const top = (volume.top || []).filter((block) => block.bytes > 32 * 1024).slice(0, 4)
+        if (top.length) {
+          lines.push('')
+          lines.push(zh ? `偏大 ${top.length} 块（单块 32 KB 标黄 / 128 KB 标红）：` : `${top.length} oversized block(s):`)
+          for (const block of top) {
+            lines.push(`  第 ${block.no} 块 ${fmt(block.bytes)} · ${zh ? '正文' : 'at'} ${Math.round((block.at || 0) * 100)}% ${zh ? '处' : ''}`)
+          }
+        }
+        return lines.join('\n')
+      } catch {
+        return ''
+      }
+    }
+
+    function aiSmell(markdown) {
+      const text = markdown || ''
+      if (!text.trim()) return []
+      const found = []
+      for (const rule of AI_RULES) {
+        rule.re.lastIndex = 0
+        const hits = text.match(rule.re) || []
+        if (!hits.length) continue
+        if (rule.threshold && hits.length <= rule.threshold) continue
+        found.push({ id: rule.id, label: rule.label, hint: rule.hint, count: hits.length })
+      }
+      const paragraphs = text
+        .split(/\n{2,}/)
+        .map((p) => p.trim())
+        .filter((p) => p.length > 30 && !/^[#>\-|]/.test(p))
+      if (paragraphs.length >= 4) {
+        const lens = paragraphs.map((p) => p.length)
+        const mean = lens.reduce((a, b) => a + b, 0) / lens.length
+        const sd = Math.sqrt(lens.reduce((a, b) => a + (b - mean) ** 2, 0) / lens.length)
+        if (mean > 0 && sd / mean < 0.25) {
+          found.push({ id: 'even', label: '每段长度太整齐', hint: '把一段拆短、把一段写长', count: paragraphs.length })
+        }
+      }
+      return found
+    }
+
+    function countImages(markdown) {
+      return ((markdown || '').match(/!\[[^\]]*\]\([^)]+\)/g) || []).length
+    }
+
+    function templateList() {
+      try {
+        return Array.isArray(vendor.templates?.list) ? vendor.templates.list : []
+      } catch {
+        return []
+      }
+    }
+
+    function templateMarkdown(tpl) {
+      if (!tpl) return ''
+      if (Array.isArray(tpl.md)) return tpl.md.join('\n')
+      return typeof tpl.md === 'string' ? tpl.md : ''
+    }
+
+    function decorationList() {
+      try {
+        const map = vendor.decorations?.map || {}
+        const order = vendor.decorations?.order || Object.keys(map)
+        return order
+          .map((id) => ({ id, name: (map[id] && (map[id].name || map[id].label)) || id }))
+          .filter(Boolean)
+      } catch {
+        return []
+      }
+    }
+
+    // ---------------------------------------------------------------- 剪贴板
+    async function copyRichText(html, plain) {
+      const richBlob = new Blob([html], { type: 'text/html' })
+      const plainBlob = new Blob([plain], { type: 'text/plain' })
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({ 'text/html': richBlob, 'text/plain': plainBlob }),
+          ])
+          return true
+        } catch {
+          /* 落到下面的兜底 */
+        }
+      }
+      const holder = document.createElement('div')
+      holder.setAttribute('contenteditable', 'true')
+      holder.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;pointer-events:none;white-space:pre-wrap;'
+      holder.innerHTML = html
+      document.body.appendChild(holder)
+      try {
+        const range = document.createRange()
+        range.selectNodeContents(holder)
+        const selection = window.getSelection()
+        selection.removeAllRanges()
+        selection.addRange(range)
+        return document.execCommand('copy')
+      } finally {
+        holder.remove()
+        window.getSelection()?.removeAllRanges()
+      }
+    }
+
+    /** 宿主 layout 服务：用来把面板关掉、回到对话。 */
+    let layoutApi = null
+
+    /** 消息按钮与工作台之间的内存事件总线（同页模块，不依赖宿主）。 */
+    const bus = {
+      listeners: new Set(),
+      on(fn) {
+        this.listeners.add(fn)
+        return () => this.listeners.delete(fn)
+      },
+      emit(payload) {
+        for (const fn of this.listeners) {
+          try {
+            fn(payload)
+          } catch (error) {
+            console.error('[dsh-wechat-typeset] 总线回调失败：', error)
+          }
+        }
+      },
+    }
+    function closePanel() {
+      try {
+        if (layoutApi && typeof layoutApi.selectPanel === 'function') {
+          layoutApi.selectPanel(null)
+          return true
+        }
+      } catch (error) {
+        console.error('[dsh-wechat-typeset] 关闭面板失败：', error)
+      }
+      return false
+    }
+
+    // ---------------------------------------------------------------- 样式
+    const CSS = `
+.wt-root{--wt-border:var(--dsw-alias-border-l1,#0000000a);--wt-line:var(--dsw-alias-border-l2,#0000001a);
+--wt-ink:var(--dsw-alias-label-primary,#1f2328);--wt-muted:var(--dsw-alias-label-secondary,#667085);
+--wt-surface:var(--dsw-alias-bg-layer-2,#fff);--wt-canvas:var(--dsw-alias-bg-module-platform,#f7f8fa);
+--wt-accent:var(--dsw-alias-brand-primary-new-color,var(--dsw-alias-brand-primary,#4d6bfe));
+position:relative;display:flex;flex-direction:column;width:100%;height:100%;min-height:320px;
+background:var(--wt-canvas);color:var(--wt-ink);overflow:hidden}
+.wt-head{flex:none;display:flex;align-items:center;gap:8px;padding:9px 14px;border-bottom:1px solid var(--wt-line);background:var(--wt-surface);flex-wrap:wrap}
+.wt-name{font-size:14px;font-weight:650;letter-spacing:-.01em}
+.wt-sub{font-size:11.5px;color:var(--wt-muted)}
+.wt-spacer{flex:1;min-width:8px}
+.wt-field{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--wt-muted)}
+.wt-select{height:27px;max-width:160px;border-radius:8px;border:1px solid var(--wt-line);background:var(--wt-surface);
+color:var(--wt-ink);font-size:12.5px;padding:0 6px;outline:none}
+.wt-select:focus-visible{border-color:var(--wt-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--wt-accent) 14%,transparent)}
+.wt-btn{box-sizing:border-box;height:27px;padding:0 10px;border-radius:8px;border:1px solid var(--wt-line);
+background:var(--wt-surface);color:var(--wt-ink);font-size:12.5px;cursor:pointer;white-space:nowrap}
+.wt-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04))}
+.wt-btn:active{transform:translateY(1px)}
+.wt-btn-primary{background:var(--wt-accent);border-color:transparent;color:#fff;font-weight:600}
+.wt-btn-primary:hover{filter:brightness(1.06)}
+.wt-body{flex:1;min-height:0;display:flex}
+.wt-pane{display:flex;flex-direction:column;min-width:0}
+.wt-pane-rail{flex:none;width:212px;border-right:1px solid var(--wt-line);background:var(--wt-surface);overflow-y:auto}
+.wt-pane-editor{flex:1;border-right:1px solid var(--wt-line);background:var(--wt-surface);position:relative}
+.wt-pane-preview{flex:none;width:717px;max-width:46%;background:var(--wt-canvas)}
+.wt-pane-head{flex:none;display:flex;align-items:center;gap:7px;padding:7px 12px;border-bottom:1px solid var(--wt-border);
+font-size:12px;color:var(--wt-muted)}
+.wt-editor{flex:1;min-height:0;resize:none;border:0;outline:none;padding:16px 18px;background:transparent;color:var(--wt-ink);
+font:13.5px/1.85 ui-monospace,SFMono-Regular,Menlo,Consolas,"PingFang SC",monospace;tab-size:2}
+.wt-preview-scroll{flex:1;min-height:0;overflow:auto;padding:16px}
+.wt-paper{width:677px;max-width:100%;margin:0 auto;background:var(--wt-surface);border:1px solid var(--wt-border);
+border-radius:10px;padding:22px 26px;min-height:120px}
+.wt-empty{color:var(--wt-muted);font-size:13px;text-align:center;padding:60px 0}
+.wt-foot{flex:none;display:flex;align-items:center;gap:11px;padding:6px 14px;border-top:1px solid var(--wt-line);
+background:var(--wt-surface);font-size:12px;color:var(--wt-muted);overflow:hidden}
+.wt-badge{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.wt-dot{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-state-success,#12b76a)}
+.wt-dot-warn{background:var(--dsw-alias-state-warning,#f79009)}
+.wt-dot-bad{background:var(--dsw-alias-state-error,#f04438)}
+.wt-issues{display:flex;gap:10px;flex-wrap:nowrap;overflow:hidden}
+.wt-issue{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px}
+.wt-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+/* 左侧元素库 */
+.wt-group{border-bottom:1px solid var(--wt-border)}
+.wt-group-head{width:100%;display:flex;align-items:center;gap:6px;padding:8px 12px;border:0;background:transparent;
+color:var(--wt-ink);font-size:12.5px;font-weight:600;cursor:pointer;text-align:left}
+.wt-group-head:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04))}
+.wt-caret{width:10px;color:var(--wt-muted);font-size:10px}
+.wt-group-body{display:flex;flex-wrap:wrap;gap:5px;padding:0 10px 10px}
+.wt-chip{border:1px solid var(--wt-line);background:var(--wt-surface);border-radius:7px;padding:4px 8px;
+font-size:12px;color:var(--wt-ink);cursor:pointer;white-space:nowrap}
+.wt-chip:hover{border-color:var(--wt-accent);color:var(--wt-accent)}
+.wt-deco{display:inline-flex;align-items:center;justify-content:center;min-width:30px;height:26px;padding:0 6px;
+border:1px solid var(--wt-line);border-radius:7px;background:var(--wt-surface);font-size:11px;cursor:pointer}
+.wt-deco:hover{border-color:var(--wt-accent)}
+/* 新手引导 */
+.wt-onboard{padding:26px 28px;max-width:620px}
+.wt-onboard h3{margin:0 0 6px;font-size:16px;font-weight:650}
+.wt-onboard p{margin:0 0 14px;font-size:12.5px;color:var(--wt-muted);line-height:1.7}
+.wt-steps{display:flex;flex-direction:column;gap:9px;margin:0 0 16px}
+.wt-step{display:flex;gap:9px;align-items:flex-start;font-size:13px;line-height:1.6}
+.wt-step-n{flex:none;width:20px;height:20px;border-radius:6px;background:color-mix(in srgb,var(--wt-accent) 12%,transparent);
+color:var(--wt-accent);font-size:11.5px;font-weight:700;display:grid;place-items:center}
+.wt-onboard-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+.wt-tpl-list{display:flex;flex-wrap:wrap;gap:7px}
+.wt-tpl{text-align:left;border:1px solid var(--wt-line);background:var(--wt-surface);border-radius:10px;
+padding:7px 10px;cursor:pointer;max-width:190px}
+.wt-tpl:hover{border-color:var(--wt-accent)}
+.wt-tpl b{display:block;font-size:12.5px;font-weight:600}
+.wt-tpl span{display:block;color:var(--wt-muted);font-size:11px;margin-top:2px;line-height:1.45}
+.wt-help{position:absolute;right:12px;top:48px;z-index:5;width:340px;background:var(--wt-surface);
+border:1px solid var(--wt-line);border-radius:12px;box-shadow:0 12px 32px -12px rgba(0,0,0,.28);padding:13px 15px}
+.wt-help h4{margin:0 0 7px;font-size:13px;font-weight:650}
+.wt-help ol{margin:0;padding-left:17px;font-size:12.5px;line-height:1.7}
+.wt-help li{margin-bottom:5px}
+.wt-menu{position:absolute;right:12px;top:48px;z-index:6;background:var(--wt-surface);border:1px solid var(--wt-line);
+border-radius:10px;box-shadow:0 12px 32px -12px rgba(0,0,0,.28);padding:6px;min-width:150px}
+.wt-menu button{display:block;width:100%;text-align:left;border:0;background:transparent;border-radius:7px;
+padding:7px 10px;font-size:12.5px;color:var(--wt-ink);cursor:pointer}
+.wt-menu button:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04))}
+.wt-btn-on{background:color-mix(in srgb,var(--wt-accent) 12%,transparent);border-color:color-mix(in srgb,var(--wt-accent) 40%,transparent);color:var(--wt-accent)}
+.wt-rail-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;padding:9px 12px;
+background:var(--wt-surface);border-bottom:1px solid var(--wt-line);color:var(--wt-ink)}
+.wt-rail-head svg{color:var(--wt-accent)}
+.wt-rail-title{font-size:12.5px;font-weight:650;letter-spacing:-.01em}
+.wt-pane-title{font-size:12px;font-weight:600;color:var(--wt-ink)}
+.wt-pane-head svg{color:var(--wt-muted);flex:none}
+.wt-custom-deco{display:inline-flex;align-items:center;gap:2px}
+.wt-deco-del{border:0;background:transparent;color:var(--wt-muted);cursor:pointer;font-size:12px;line-height:1;padding:2px 3px;border-radius:4px}
+.wt-deco-del:hover{color:var(--dsw-alias-state-error,#f04438)}
+.wt-copy-tip{font-size:12px;color:var(--wt-muted);border-left:2px solid var(--wt-accent);padding-left:8px;
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
+@media (max-width:1240px){.wt-pane-preview{width:100%;max-width:none}.wt-body{flex-direction:column}.wt-pane-rail{width:100%;max-height:180px}}
+`
+
+    // ---------------------------------------------------------------- 图标
+    function PanelIcon(props) {
+      const size = (props && props.size) || 16
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' },
+        h('rect', { x: 3.6, y: 2.6, width: 12.4, height: 18.8, rx: 2.6, strokeWidth: 1.7 }),
+        h('path', { d: 'M6.6 7.2h6.4M6.6 10.4h6.4M6.6 13.6h3.4', strokeWidth: 1.5, strokeLinecap: 'round' }),
+        h('path', { d: 'M17.6 8.6l2.6 2.6-5.4 5.4-2.8.4.4-2.8z', strokeWidth: 1.6, strokeLinejoin: 'round' }),
+      )
+    }
+
+    /** 元素库：叠起来的三层。 */
+    function IconLayers(props) {
+      const size = (props && props.size) || 14
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' },
+        h('path', { d: 'M12 3.2 3.6 7.4 12 11.6l8.4-4.2z', strokeWidth: 1.6, strokeLinejoin: 'round' }),
+        h('path', { d: 'M3.6 12 12 16.2 20.4 12', strokeWidth: 1.6, strokeLinejoin: 'round' }),
+        h('path', { d: 'M3.6 16.6 12 20.8l8.4-4.2', strokeWidth: 1.6, strokeLinejoin: 'round' }),
+      )
+    }
+
+    /** 文稿：带笔的纸。 */
+    function IconPencil(props) {
+      const size = (props && props.size) || 14
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' },
+        h('rect', { x: 3.6, y: 2.8, width: 12, height: 18.4, rx: 2.4, strokeWidth: 1.6 }),
+        h('path', { d: 'M6.6 7.4h5.6M6.6 10.6h5.6M6.6 13.8h3', strokeWidth: 1.5, strokeLinecap: 'round' }),
+        h('path', { d: 'M17.4 8.8l2.4 2.4-4.9 4.9-2.6.4.4-2.6z', strokeWidth: 1.6, strokeLinejoin: 'round' }),
+      )
+    }
+
+    /** 预览：手机视口。 */
+    function IconPhone(props) {
+      const size = (props && props.size) || 14
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' },
+        h('rect', { x: 6.4, y: 2.4, width: 11.2, height: 19.2, rx: 2.6, strokeWidth: 1.6 }),
+        h('path', { d: 'M10.6 5.2h2.8', strokeWidth: 1.5, strokeLinecap: 'round' }),
+        h('path', { d: 'M10.8 18.6h2.4', strokeWidth: 1.5, strokeLinecap: 'round' }),
+      )
+    }
+
+    // ---------------------------------------------------------------- 状态读写
+    async function loadState() {
+      try {
+        const response = await fetch(`${ROUTE}/state`)
+        const body = await response.json()
+        return body && body.ok ? body.value : null
+      } catch {
+        return null
+      }
+    }
+
+    let saveTimer = 0
+    function saveStateSoon(snapshot) {
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        saveTimer = 0
+        fetch(`${ROUTE}/state`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(snapshot),
+        }).catch(() => {})
+      }, 700)
+    }
+
+    // ---------------------------------------------------------------- 工作台
+    function Workbench(props) {
+      const t = translator(props)
+      const [markdown, setMarkdown] = useState('')
+      // 外观：取消独立主题，改为「模板即外观」。look=null 时用默认的莫兰迪。
+      const [look, setLook] = useState(null)
+      const [size, setSize] = useState(15)
+      const [paletteId, setPaletteId] = useState('fresh')
+      const [copied, setCopied] = useState('')
+      const [loaded, setLoaded] = useState(false)
+      const [saving, setSaving] = useState(false)
+      const [onboarded, setOnboarded] = useState(true)
+      const [helpOpen, setHelpOpen] = useState(false)
+      const [menuOpen, setMenuOpen] = useState(false)
+      const [railOpen, setRailOpen] = useState(true)
+      const [openGroups, setOpenGroups] = useState({})
+      const [showCopyTip, setShowCopyTip] = useState(false)
+      const [customDecos, setCustomDecos] = useState(() => safeCustomList())
+      const [decoMode, setDecoMode] = useState('block')
+      const [notice, setNotice] = useState('')
+      const [syncScroll, setSyncScroll] = useState(true)
+      const previewRef = useRef(null)
+      const syncing = useRef(false)
+      const taRef = useRef(null)
+      const mdInput = useRef(null)
+      const htmlInput = useRef(null)
+      const bakInput = useRef(null)
+      const svgInput = useRef(null)
+      // 撤回栈：past/future 存的是「上一次的 markdown」
+      const past = useRef([])
+      const future = useRef([])
+      const lastPushAt = useRef(0)
+
+      const templates = useMemo(() => templateList(), [])
+      const palettes = useMemo(() => paletteList(), [])
+      const decorations = useMemo(() => decorationList(), [])
+
+      /** 记录一步历史（600ms 内的连续输入合并成一步）。 */
+      const commit = (next) => {
+        if (next === markdown) return
+        const now = Date.now()
+        if (now - lastPushAt.current < 600 && past.current.length > 0) {
+          past.current[past.current.length - 1] = markdown
+        } else {
+          past.current.push(markdown)
+          if (past.current.length > 120) past.current.shift()
+        }
+        lastPushAt.current = now
+        future.current = []
+        setMarkdown(next)
+      }
+
+      const undo = () => {
+        if (!past.current.length) return
+        const previous = past.current.pop()
+        future.current.push(markdown)
+        lastPushAt.current = 0
+        setMarkdown(previous)
+      }
+
+      const redo = () => {
+        if (!future.current.length) return
+        const next = future.current.pop()
+        past.current.push(markdown)
+        lastPushAt.current = 0
+        setMarkdown(next)
+      }
+
+      /** 按比例同步滚动：两边内容高度不同，用进度比映射；用锁避免互相触发。 */
+      const syncFrom = (side) => {
+        if (!syncScroll || syncing.current) return
+        const editor = taRef.current
+        const preview = previewRef.current
+        if (!editor || !preview) return
+        const from = side === 'editor' ? editor : preview
+        const to = side === 'editor' ? preview : editor
+        const fromMax = from.scrollHeight - from.clientHeight
+        const toMax = to.scrollHeight - to.clientHeight
+        if (fromMax <= 0 || toMax <= 0) return
+        const ratio = from.scrollTop / fromMax
+        syncing.current = true
+        to.scrollTop = Math.max(0, Math.min(toMax, ratio * toMax))
+        requestAnimationFrame(() => {
+          syncing.current = false
+        })
+      }
+
+      const flash = (message) => {
+        setNotice(message)
+        setTimeout(() => setNotice(''), 2200)
+      }
+
+      // Esc：先关浮层，再关面板；Ctrl+Z / Ctrl+Shift+Z 撤回重做
+      useEffect(() => {
+        const onKey = (event) => {
+          if (event.key === 'Escape') {
+            if (helpOpen) setHelpOpen(false)
+            else if (menuOpen) setMenuOpen(false)
+            else closePanel()
+            return
+          }
+          const mod = event.ctrlKey || event.metaKey
+          if (!mod) return
+          const key = String(event.key || '').toLowerCase()
+          if (key === 'z') {
+            event.preventDefault()
+            if (event.shiftKey) redo()
+            else undo()
+          } else if (key === 'y') {
+            event.preventDefault()
+            redo()
+          }
+        }
+        document.addEventListener('keydown', onKey)
+        return () => document.removeEventListener('keydown', onKey)
+      }, [helpOpen, menuOpen, markdown])
+
+      // 来自消息按钮的稿子：按钮已经把内容写进宿主，这里只管切到内存
+      useEffect(
+        () =>
+          bus.on((payload) => {
+            if (payload && typeof payload.markdown === 'string') {
+              setMarkdown(payload.markdown)
+              setOnboarded(true)
+            }
+          }),
+        [],
+      )
+
+      useEffect(() => {
+        let alive = true
+        loadState().then((state) => {
+          if (!alive) return
+          if (state) {
+            const prefs = state.prefs || {}
+            if (typeof state.doc?.markdown === 'string' && state.doc.markdown !== '') setMarkdown(state.doc.markdown)
+            if (typeof prefs.size === 'number' && prefs.size >= 12 && prefs.size <= 20) setSize(prefs.size)
+            if (typeof prefs.palette === 'string' && prefs.palette) setPaletteId(prefs.palette)
+            if (typeof prefs.template === 'string' && prefs.template) {
+              const tpl = templateList().find((item) => item.id === prefs.template)
+              if (tpl) setLook(tpl)
+            }
+            setOnboarded(prefs.onboarded === true)
+          }
+          setLoaded(true)
+        })
+        return () => {
+          alive = false
+        }
+      }, [])
+
+      useEffect(() => {
+        if (!loaded) return
+        setSaving(true)
+        saveStateSoon({
+          version: 1,
+          prefs: { template: look ? look.id : '', size, palette: paletteId, onboarded },
+          doc: { title: '', markdown, updatedAt: Date.now() },
+        })
+        const id = setTimeout(() => setSaving(false), 900)
+        return () => clearTimeout(id)
+      }, [markdown, look, size, paletteId, onboarded, loaded])
+
+      const themeObj = useMemo(
+        () => buildTheme({ themeId: 'morandi', size, paletteId, template: look }),
+        [size, paletteId, look],
+      )
+
+      const rendered = useMemo(() => renderArticle(markdown, themeObj), [markdown, themeObj])
+      const volume = useMemo(() => measureOf(rendered.html), [rendered.html])
+      const aiIssues = useMemo(() => aiSmell(markdown), [markdown])
+      const images = useMemo(() => countImages(markdown), [markdown])
+      const chars = markdown.length
+      const empty = markdown.trim() === ''
+
+      /** 在光标处插入；inline 元素会把选中文字包起来。 */
+      const insertSnippet = (item) => {
+        const el = taRef.current
+        const source = markdown
+        const start = el ? el.selectionStart : source.length
+        const end = el ? el.selectionEnd : source.length
+        const selected = source.slice(start, end)
+        const zh = currentLang() === 'zh'
+        const placeholder = item.ph || (zh ? '文字' : 'text')
+        let text = item.md
+        if (item.inline || text.includes('{{sel}}')) text = text.replace('{{sel}}', selected || placeholder)
+        const next = source.slice(0, start) + text + source.slice(end)
+        commit(next)
+        setOnboarded(true)
+        requestAnimationFrame(() => {
+          if (!el) return
+          el.focus()
+          const anchor = selected ? start + text.length : start + Math.max(0, text.indexOf(placeholder)) + placeholder.length
+          const pos = Math.max(start, Math.min(next.length, anchor))
+          el.setSelectionRange(pos, pos)
+        })
+      }
+
+      const applyTemplate = (id) => {
+        if (!id) {
+          setLook(null)
+          return
+        }
+        const tpl = templates.find((item) => item.id === id)
+        if (!tpl) return
+        if (!empty && typeof window.confirm === 'function') {
+          const zh = currentLang() === 'zh'
+          if (!window.confirm(zh ? '载入模板会替换当前文稿，继续？' : 'Loading a template replaces the draft. Continue?')) return
+        }
+        commit(templateMarkdown(tpl))
+        setLook(tpl)
+        if (typeof tpl.size === 'number' && tpl.size >= 12 && tpl.size <= 20) setSize(tpl.size)
+        setOnboarded(true)
+      }
+
+      const onCopy = async () => {
+        if (!rendered.html) return
+        // ≥8 MB 先确认：粘贴后微信还会重写 DOM，体积会再涨，不能贴着 10 MB 才提醒
+        if (volume.ratio >= 0.8 && typeof window.confirm === 'function') {
+          const zh = currentLang() === 'zh'
+          const fmt = vendor.checker.formatBytes
+          const biggest = (volume.top && volume.top[0]) || null
+          const detail = biggest
+            ? zh
+              ? `最大一块 ${fmt(biggest.bytes)}，位于正文 ${Math.round((biggest.at || 0) * 100)}% 处。`
+              : `Largest block ${fmt(biggest.bytes)} at ${Math.round((biggest.at || 0) * 100)}% of the body.`
+            : ''
+          const message = zh
+            ? `当前约 ${fmt(volume.bytes)}，上限约 ${fmt(volume.limit)}，粘贴后很可能提示超过 10 兆保存失败。\n${detail}\n\n仍要复制吗？`
+            : `About ${fmt(volume.bytes)} of a ${fmt(volume.limit)} limit — pasting may fail with “exceeds 10 MB”.\n${detail}\n\nCopy anyway?`
+          if (!window.confirm(message)) return
+        }
+        const ok = await copyRichText(rendered.html, markdown)
+        setCopied(ok ? 'copied' : 'copyFailed')
+        if (ok) {
+          setShowCopyTip(true)
+          setTimeout(() => setShowCopyTip(false), 9000)
+        }
+        setTimeout(() => setCopied(''), 2400)
+      }
+
+      const readFile = (file, mode) => {
+        if (!file) return
+        const reader = new FileReader()
+        reader.onload = () => {
+          const text = String(reader.result || '')
+          if (mode === 'html') {
+            try {
+              commit(vendor.markdown.htmlToMarkdown(text))
+            } catch {
+              commit(text)
+            }
+          } else {
+            commit(text)
+          }
+          setOnboarded(true)
+        }
+        reader.readAsText(file, 'utf-8')
+      }
+
+      /** 从剪贴板读纯文本 —— 把对话里复制的内容一步搬进来。 */
+      const readClipboard = async () => {
+        try {
+          if (!navigator.clipboard?.readText) {
+            flash(currentLang() === 'zh' ? '当前环境不支持读剪贴板' : 'Clipboard read unsupported')
+            return
+          }
+          const text = await navigator.clipboard.readText()
+          if (!text || !text.trim()) {
+            flash(currentLang() === 'zh' ? '剪贴板是空的' : 'Clipboard is empty')
+            return
+          }
+          commit(text)
+          setOnboarded(true)
+          flash(currentLang() === 'zh' ? `已读入 ${text.length} 字` : `Imported ${text.length} chars`)
+        } catch (error) {
+          console.error('[dsh-wechat-typeset] 读剪贴板失败：', error)
+          flash(currentLang() === 'zh' ? '读剪贴板被拒绝' : 'Clipboard read denied')
+        }
+      }
+
+      /** 上传自定义 SVG：交给 vendor 归一化（剥 script、套尺寸），存进 localStorage。 */
+      const addCustomDeco = (file) => {
+        if (!file) return
+        const reader = new FileReader()
+        reader.onload = () => {
+          const raw = String(reader.result || '')
+          try {
+            const custom = vendor.decorations?.custom
+            if (!custom || typeof custom.add !== 'function') throw new Error('no custom api')
+            const name = String(file.name || 'custom.svg').replace(/\.svg$/i, '').slice(0, 24)
+            // 先归一化：剥离 XML 声明/注释/外层 div，套上 width/height（很多下载的 SVG 只有 viewBox）
+            let svg = raw
+            try {
+              const prepared = custom.prepare(raw, [], {})
+              if (prepared && typeof prepared.svg === 'string' && prepared.svg) svg = prepared.svg
+            } catch {
+              /* 归一化失败就按原样继续，交给 validate 报错 */
+            }
+            // 分割线模式：先缩到合适尺寸，再在两侧补横线并居中（原项目 addLines 就是干这个的）
+            if (decoMode === 'divider') {
+              try {
+                const notes = []
+                const sized = custom.fitSize ? custom.fitSize(svg, notes, {}) : svg
+                if (typeof sized === 'string' && sized) svg = sized
+                const lined = custom.addLines ? custom.addLines(svg, notes, {}) : svg
+                if (typeof lined === 'string' && lined) svg = lined
+              } catch (error) {
+                console.error('[dsh-wechat-typeset] 分割线处理失败：', error)
+              }
+            }
+            const problem = typeof custom.validate === 'function' ? custom.validate(svg) : null
+            if (problem) {
+              flash(String(problem))
+              return
+            }
+            const id = custom.add(name, svg, {})
+            // 单块体积提醒：让用户在上传那一刻就知道它有多重
+            const rawBytes = (() => {
+              try {
+                return new Blob([svg]).size
+              } catch {
+                return svg.length
+              }
+            })()
+            if (rawBytes > 32 * 1024) {
+              const mb = (rawBytes / 1024).toFixed(0)
+              const wouldReach = Math.max(1, Math.floor((10 * 1024 * 1024) / rawBytes))
+              flash(
+                currentLang() === 'zh'
+                  ? `这块约 ${mb} KB，全文用 ${wouldReach} 块就会达到 10 MB 上限`
+                  : `This block is ~${mb} KB; ${wouldReach} of them reach the 10 MB limit`,
+              )
+            } else {
+              flash(currentLang() === 'zh' ? `已添加「${name}」` : `Added “${name}”`)
+            }
+            // 分割线一定是块级；行内模式才是跟随文字
+            setCustomDecos(safeCustomList())
+            insertSnippet({ md: inlineMode ? `:deco[${id}]:` : `\n::: deco ${id}\n:::\n`, inline: inlineMode })
+          } catch (error) {
+            console.error('[dsh-wechat-typeset] 自定义 SVG 失败：', error)
+            flash(currentLang() === 'zh' ? '这个 SVG 处理失败' : 'Could not process this SVG')
+          }
+        }
+        reader.readAsText(file, 'utf-8')
+      }
+
+      const removeCustomDeco = (id) => {
+        try {
+          vendor.decorations?.custom?.remove?.(id)
+          setCustomDecos(safeCustomList())
+        } catch (error) {
+          console.error('[dsh-wechat-typeset] 删除自定义装饰失败：', error)
+        }
+      }
+
+      const exportBackup = () => {
+        const payload = {
+          app: 'dsh-wechat-typeset',
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          prefs: { template: look ? look.id : '', size, palette: paletteId, onboarded },
+          doc: { markdown },
+          customDecorations: safeCustomList(),
+        }
+        try {
+          const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+          const url = URL.createObjectURL(blob)
+          const a = document.createElement('a')
+          a.href = url
+          a.download = `wechat-typeset-${new Date().toISOString().slice(0, 10)}.json`
+          document.body.appendChild(a)
+          a.click()
+          a.remove()
+          setTimeout(() => URL.revokeObjectURL(url), 4000)
+        } catch (error) {
+          console.error('[dsh-wechat-typeset] 导出失败：', error)
+        }
+        setMenuOpen(false)
+      }
+
+      const importBackup = (file) => {
+        if (!file) return
+        const reader = new FileReader()
+        reader.onload = () => {
+          try {
+            const data = JSON.parse(String(reader.result || '{}'))
+            const prefs = data.prefs || {}
+            if (typeof data.doc?.markdown === 'string') commit(data.doc.markdown)
+            if (typeof prefs.size === 'number' && prefs.size >= 12 && prefs.size <= 20) setSize(prefs.size)
+            if (typeof prefs.palette === 'string') setPaletteId(prefs.palette)
+            if (typeof prefs.template === 'string' && prefs.template) {
+              const tpl = templateList().find((item) => item.id === prefs.template)
+              if (tpl) setLook(tpl)
+            }
+            if (Array.isArray(data.customDecorations)) {
+              try {
+                vendor.decorations.custom.save(data.customDecorations)
+                setCustomDecos(safeCustomList())
+              } catch {
+                /* 备份里的自定义装饰坏掉不影响正文导入 */
+              }
+            }
+            setOnboarded(true)
+          } catch (error) {
+            console.error('[dsh-wechat-typeset] 导入失败：', error)
+            flash(currentLang() === 'zh' ? '备份文件无法解析' : 'Backup file is not valid JSON')
+          }
+        }
+        reader.readAsText(file, 'utf-8')
+      }
+
+      /** 导出成品 HTML：交给 wechat-publisher 之类的技能直发草稿箱。 */
+      const exportHtml = () => {
+        if (!rendered.html) return
+        try {
+          const doc = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>公众号排版</title></head><body>${rendered.html}</body></html>`
+          const blob = new Blob([doc], { type: 'text/html;charset=utf-8' })
+          const url = URL.createObjectURL(blob)
+          const a = document.createElement('a')
+          a.href = url
+          a.download = `wechat-typeset-${new Date().toISOString().slice(0, 10)}.html`
+          document.body.appendChild(a)
+          a.click()
+          a.remove()
+          setTimeout(() => URL.revokeObjectURL(url), 4000)
+        } catch (error) {
+          console.error('[dsh-wechat-typeset] 导出 HTML 失败：', error)
+        }
+        setMenuOpen(false)
+      }
+
+      const riskDot = volume.ratio >= 0.8 ? 'wt-dot wt-dot-bad' : volume.ratio >= 0.6 ? 'wt-dot wt-dot-warn' : 'wt-dot'
+      const issueCount = rendered.issues.length
+
+      const onboarding = !onboarded && empty
+        ? h(
+            'div',
+            { className: 'wt-onboard' },
+            h('h3', null, t('onboardTitle')),
+            h('p', null, t('onboardTip')),
+            h(
+              'div',
+              { className: 'wt-steps' },
+              [t('onboardStep1'), t('onboardStep2'), t('onboardStep3')].map((line, index) =>
+                h(
+                  'div',
+                  { className: 'wt-step', key: `s${index}` },
+                  h('span', { className: 'wt-step-n' }, String(index + 1)),
+                  h('span', null, line),
+                ),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'wt-onboard-actions' },
+              h('button', { type: 'button', className: 'wt-btn wt-btn-primary', onClick: () => { commit(SAMPLE); setOnboarded(true) } }, t('onboardStart')),
+              h('button', { type: 'button', className: 'wt-btn', onClick: () => setOnboarded(true) }, t('onboardBlank')),
+              h('button', { type: 'button', className: 'wt-btn', style: { border: 'none' }, onClick: () => setOnboarded(true) }, t('onboardDismiss')),
+            ),
+            h('p', { style: { marginBottom: 8 } }, t('onboardPick')),
+            h(
+              'div',
+              { className: 'wt-tpl-list' },
+              templates.map((tpl) =>
+                h(
+                  'button',
+                  { type: 'button', className: 'wt-tpl', key: tpl.id, onClick: () => applyTemplate(tpl.id) },
+                  h('b', null, tpl.name),
+                  h('span', null, tpl.desc || ''),
+                ),
+              ),
+            ),
+          )
+        : null
+
+      const railGroups = [
+        ...ELEMENTS.map((group, gi) => ({
+          key: `e${gi}`,
+          title: group.group,
+          items: group.items.map((item) => ({ label: item.name, item })),
+        })),
+        { key: 'snips', title: t('snippets'), items: SNIPPETS.map((item) => ({ label: item.name, item })) },
+        {
+          key: 'decos',
+          title: t('decos'),
+          items: decorations.map((deco) => ({ label: deco.name, item: { md: `\n::: deco ${deco.id}\n:::\n` } })),
+        },
+      ]
+
+      return h(
+        'div',
+        { className: 'wt-root' },
+        h('style', null, CSS),
+
+        h(
+          'div',
+          { className: 'wt-head' },
+          h(PanelIcon, { size: 18 }),
+          h(
+            'div',
+            null,
+            h('div', { className: 'wt-name' }, t('title')),
+            h('div', { className: 'wt-sub' }, look ? `${t('template')} · ${look.name}` : t('subtitle')),
+          ),
+          h('div', { className: 'wt-spacer' }),
+          h(
+            'label',
+            { className: 'wt-field' },
+            t('template'),
+            h(
+              'select',
+              { className: 'wt-select', value: look ? look.id : '', onChange: (event) => applyTemplate(event.target.value) },
+              h('option', { value: '' }, t('templateDefault')),
+              templates.map((tpl) => h('option', { key: tpl.id, value: tpl.id }, tpl.name)),
+            ),
+          ),
+          h(
+            'label',
+            { className: 'wt-field' },
+            t('size'),
+            h(
+              'select',
+              { className: 'wt-select', value: String(size), onChange: (event) => setSize(Number(event.target.value)) },
+              SIZES.map((value) => h('option', { key: value, value: String(value) }, `${value}px`)),
+            ),
+          ),
+          h(
+            'label',
+            { className: 'wt-field' },
+            t('palette'),
+            h(
+              'select',
+              { className: 'wt-select', value: paletteId, onChange: (event) => setPaletteId(event.target.value) },
+              palettes.map((item) => h('option', { key: item.id, value: item.id }, item.name)),
+            ),
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'wt-btn', onClick: undo, disabled: past.current.length === 0, title: t('undoHint') },
+            '↶',
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'wt-btn', onClick: redo, disabled: future.current.length === 0, title: t('redoHint') },
+            '↷',
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'wt-btn wt-btn-primary', onClick: onCopy, disabled: !rendered.html },
+            copied === 'copied' ? t('copied') : copied === 'copyFailed' ? t('copyFailed') : t('copy'),
+          ),
+          h('button', { type: 'button', className: 'wt-btn', onClick: () => setMenuOpen((v) => !v) }, t('more')),
+          h('button', { type: 'button', className: 'wt-btn', onClick: () => setHelpOpen((v) => !v), title: t('help') }, '?'),
+          h('button', { type: 'button', className: 'wt-btn', onClick: () => closePanel(), title: t('closeHint') }, t('close')),
+        ),
+
+        menuOpen
+          ? h(
+              'div',
+              { className: 'wt-menu' },
+              h('button', { type: 'button', onClick: exportBackup }, t('export')),
+              h('button', { type: 'button', onClick: () => { bakInput.current?.click(); setMenuOpen(false) } }, t('import')),
+              h('button', { type: 'button', onClick: exportHtml, disabled: !rendered.html }, t('exportHtml')),
+              h('button', { type: 'button', onClick: () => { commit(''); setLook(null); setMenuOpen(false) } }, t('reset')),
+            )
+          : null,
+
+        helpOpen
+          ? h(
+              'div',
+              { className: 'wt-help' },
+              h('h4', null, t('helpTitle')),
+              h('ol', null, (DICT[currentLang()].helpTips || []).map((tip, index) => h('li', { key: `tip${index}` }, tip))),
+            )
+          : null,
+
+        h(
+          'div',
+          { className: 'wt-body' },
+          railOpen
+            ? h(
+                'div',
+                { className: 'wt-pane wt-pane-rail' },
+                h(
+                  'div',
+                  { className: 'wt-rail-head' },
+                  h(IconLayers, { size: 14 }),
+                  h('span', { className: 'wt-rail-title' }, t('elementsLib')),
+                ),
+                railGroups.map((group) => {
+                  // 分组默认收起：全部展开太占地方；只有用户主动点开才展开。
+                  // （注意与「元素栏本身」区分：那个默认展开，见 railOpen。）
+                  const open = openGroups[group.title] === true
+                  return h(
+                    'div',
+                    { className: 'wt-group', key: group.key },
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'wt-group-head',
+                        onClick: () => setOpenGroups((prev) => ({ ...prev, [group.title]: !open })),
+                      },
+                      h('span', { className: 'wt-caret' }, open ? '▾' : '▸'),
+                      h('span', null, group.title),
+                      h('span', { className: 'wt-spacer' }),
+                      h('span', { style: { color: 'var(--wt-muted)', fontWeight: 400 } }, String(group.items.length)),
+                    ),
+                    open
+                      ? h(
+                          'div',
+                          { className: 'wt-group-body' },
+                          group.items.map((entry, index) =>
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: group.key === 'decos' ? 'wt-deco' : 'wt-chip',
+                                key: `${group.key}-${index}`,
+                                onClick: () => insertSnippet(entry.item),
+                                title: entry.label,
+                              },
+                              entry.label,
+                            ),
+                          ),
+                        )
+                      : null,
+                  )
+                }),
+                // 自定义装饰：上传 SVG → 自动归一化 → 按模式插入
+                h(
+                  'div',
+                  { className: 'wt-group' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'wt-group-head',
+                      onClick: () => setOpenGroups((prev) => ({ ...prev, [t('customDecos')]: !prev[t('customDecos')] })),
+                    },
+                    h('span', { className: 'wt-caret' }, openGroups[t('customDecos')] ? '▾' : '▸'),
+                    h('span', null, t('customDecos')),
+                    h('span', { className: 'wt-spacer' }),
+                    h('span', { style: { color: 'var(--wt-muted)', fontWeight: 400 } }, String(customDecos.length)),
+                  ),
+                  openGroups[t('customDecos')]
+                    ? h(
+                        'div',
+                        { className: 'wt-group-body', style: { flexDirection: 'column', alignItems: 'stretch' } },
+                        h(
+                          'div',
+                          { style: { display: 'flex', gap: 6, alignItems: 'center' } },
+                          h('button', { type: 'button', className: 'wt-btn', onClick: () => svgInput.current?.click() }, t('uploadSvg')),
+                          h(
+                            'select',
+                            { className: 'wt-select', value: decoMode, onChange: (event) => setDecoMode(event.target.value) },
+                            h('option', { value: 'block' }, t('decoBlock')),
+                            h('option', { value: 'inline' }, t('decoInline')),
+                            h('option', { value: 'divider' }, t('decoDivider')),
+                          ),
+                        ),
+                        h('div', { style: { fontSize: 11, color: 'var(--wt-muted)', lineHeight: 1.6 } }, t('uploadSvgHint')),
+                        customDecos.length
+                          ? h(
+                              'div',
+                              { style: { display: 'flex', flexWrap: 'wrap', gap: 5 } },
+                              customDecos.map((deco) =>
+                                h(
+                                  'span',
+                                  { key: deco.id, className: 'wt-custom-deco' },
+                                  h(
+                                    'button',
+                                    {
+                                      type: 'button',
+                                      className: 'wt-deco',
+                                      title: deco.name,
+                                      onClick: () => insertSnippet({ md: decoMode === 'inline' ? `:deco[${deco.id}]:` : `\n::: deco ${deco.id}\n:::\n` }),
+                                    },
+                                    deco.name,
+                                  ),
+                                  h(
+                                    'button',
+                                    { type: 'button', className: 'wt-deco-del', title: t('remove'), onClick: () => removeCustomDeco(deco.id) },
+                                    '×',
+                                  ),
+                                ),
+                              ),
+                            )
+                          : null,
+                      )
+                    : null,
+                ),
+              )
+            : null,
+          h(
+            'div',
+            { className: 'wt-pane wt-pane-editor' },
+            h(
+              'div',
+              { className: 'wt-pane-head' },
+              h(IconPencil, { size: 14 }),
+              h('span', { className: 'wt-pane-title' }, t('editor')),
+              h('div', { className: 'wt-spacer' }),
+              h('button', { type: 'button', className: 'wt-btn', onClick: () => setRailOpen((v) => !v) }, railOpen ? t('railHide') : t('rail')),
+              h('button', { type: 'button', className: 'wt-btn', onClick: readClipboard, title: t('pasteHint') }, t('pasteClipboard')),
+              h('button', { type: 'button', className: 'wt-btn', onClick: () => mdInput.current?.click() }, t('importMd')),
+              h('button', { type: 'button', className: 'wt-btn', onClick: () => htmlInput.current?.click() }, t('importHtml')),
+              h('button', { type: 'button', className: 'wt-btn', onClick: () => { commit(SAMPLE); setOnboarded(true) } }, t('sample')),
+            ),
+            h('input', { ref: mdInput, type: 'file', accept: '.md,.markdown,.txt,text/markdown,text/plain', className: 'wt-sr', onChange: (event) => readFile(event.target.files?.[0], 'md') }),
+            h('input', { ref: htmlInput, type: 'file', accept: '.html,.htm,text/html', className: 'wt-sr', onChange: (event) => readFile(event.target.files?.[0], 'html') }),
+            h('input', { ref: bakInput, type: 'file', accept: '.json,application/json', className: 'wt-sr', onChange: (event) => importBackup(event.target.files?.[0]) }),
+            h('input', { ref: svgInput, type: 'file', accept: '.svg,image/svg+xml', className: 'wt-sr', onChange: (event) => addCustomDeco(event.target.files?.[0]) }),
+            onboarding,
+            h('textarea', {
+              ref: taRef,
+              className: 'wt-editor',
+              onScroll: () => syncFrom('editor'),
+              style: onboarding ? { display: 'none' } : undefined,
+              value: markdown,
+              placeholder: t('placeholder'),
+              spellCheck: false,
+              onChange: (event) => {
+                commit(event.target.value)
+                setOnboarded(true)
+              },
+            }),
+          ),
+          h(
+            'div',
+            { className: 'wt-pane wt-pane-preview' },
+            h(
+              'div',
+              { className: 'wt-pane-head' },
+              h(IconPhone, { size: 14 }),
+              h('span', { className: 'wt-pane-title' }, t('preview')),
+              h('div', { className: 'wt-spacer' }),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: syncScroll ? 'wt-btn wt-btn-on' : 'wt-btn',
+                  onClick: () => setSyncScroll((v) => !v),
+                  title: syncScroll ? t('syncOn') : t('syncOff'),
+                },
+                syncScroll ? t('syncOn') : t('syncOff'),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'wt-preview-scroll', ref: previewRef, onScroll: () => syncFrom('preview') },
+              rendered.error
+                ? h('div', { className: 'wt-empty' }, rendered.error)
+                : rendered.html
+                  ? h('div', { className: 'wt-paper', dangerouslySetInnerHTML: { __html: rendered.html } })
+                  : h('div', { className: 'wt-empty' }, t('empty')),
+            ),
+          ),
+        ),
+
+        h(
+          'div',
+          { className: 'wt-foot' },
+          notice
+            ? h('span', { className: 'wt-copy-tip' }, notice)
+            : showCopyTip
+              ? h('span', { className: 'wt-copy-tip' }, t('copyTip'))
+              : [
+                  h('span', { className: 'wt-badge', key: 'chars' }, `${chars} ${t('chars')}`),
+                  h(
+                    'span',
+                    {
+                      className: 'wt-badge',
+                      key: 'bytes',
+                      title: volumeDetail(volume, t),
+                    },
+                    h('span', { className: riskDot }),
+                    `${vendor.checker.formatBytes(volume.bytes)} / ${vendor.checker.formatBytes(volume.limit)} · ${Math.round(volume.ratio * 100)}%`,
+                  ),
+                  h(
+                    'span',
+                    { className: 'wt-badge', key: 'issues' },
+                    h('span', { className: issueCount ? 'wt-dot wt-dot-warn' : 'wt-dot' }),
+                    issueCount ? t('issueCount', issueCount) : t('noIssues'),
+                  ),
+                  h(
+                    'span',
+                    { className: 'wt-badge', key: 'ai', title: aiIssues.map((i) => i.label).join(' · ') },
+                    h('span', { className: aiIssues.length ? 'wt-dot wt-dot-warn' : 'wt-dot' }),
+                    aiIssues.length ? t('aiCount', aiIssues.length) : t('aiClean'),
+                  ),
+                  images ? h('span', { className: 'wt-badge', key: 'img' }, h('span', { className: 'wt-dot wt-dot-warn' }), t('imgHint', images)) : null,
+                  h('div', { className: 'wt-spacer', key: 'sp' }),
+                  issueCount
+                    ? h(
+                        'div',
+                        { className: 'wt-issues', key: 'list' },
+                        rendered.issues.slice(0, 2).map((issue, index) =>
+                          h('span', { className: 'wt-issue', key: `i${index}`, title: issue?.msg || '' }, issue?.msg || String(issue)),
+                        ),
+                      )
+                    : aiIssues.length
+                      ? h(
+                          'div',
+                          { className: 'wt-issues', key: 'ai-list' },
+                          aiIssues.slice(0, 2).map((issue, index) =>
+                            h('span', { className: 'wt-issue', key: `a${index}`, title: issue.hint }, `${issue.label} · ${issue.hint}`),
+                          ),
+                        )
+                      : null,
+                  h('span', { className: 'wt-badge', key: 'save' }, saving ? t('saving') : t('saved')),
+                ],
+        ),
+      )
+    }
+
+    /** localStorage 里的自定义装饰（坏数据不影响界面）。 */
+    function safeCustomList() {
+      try {
+        const list = vendor.decorations?.custom?.list?.()
+        return Array.isArray(list) ? list : []
+      } catch {
+        return []
+      }
+    }
+
+    /** ---------------------------------------------------------------
+     * 每条助手消息底部的「导入到公众号排版」按钮。
+     * 插槽把 useChat 递进来了：按 messageId 找到该节点，把 blocks 拼回 Markdown。
+     * --------------------------------------------------------------- */
+    function blocksToMarkdown(blocks) {
+      const out = []
+      const walk = (list) => {
+        if (!Array.isArray(list)) return
+        for (const block of list) {
+          if (!block || typeof block !== 'object') continue
+          if (typeof block.text === 'string' && block.text.trim() && (block.kind === 'text' || block.kind === undefined)) {
+            out.push(block.text.trim())
+            continue
+          }
+          if (Array.isArray(block.blocks)) walk(block.blocks)
+          else if (Array.isArray(block.items)) walk(block.items)
+        }
+      }
+      walk(blocks)
+      return out.join('\n\n').trim()
+    }
+
+    function findAssistantNode(root, messageId) {
+      const seen = new Set()
+      let hit = null
+      const walk = (value, depth) => {
+        if (hit || value === null || typeof value !== 'object' || depth > 7 || seen.has(value)) return
+        seen.add(value)
+        if (Array.isArray(value)) {
+          for (let i = 0; i < Math.min(value.length, 800); i += 1) walk(value[i], depth + 1)
+          return
+        }
+        if (typeof value.messageId === 'string' && value.messageId === messageId) {
+          hit = value
+          return
+        }
+        const keys = Object.keys(value)
+        for (let i = 0; i < Math.min(keys.length, 80); i += 1) walk(value[keys[i]], depth + 1)
+      }
+      walk(root, 0)
+      return hit
+    }
+
+    /** 把正文送进工作台：先落盘，再通过总线通知面板，最后切到面板。 */
+    async function sendDraftToPanel(markdown) {
+      const zh = currentLang() === 'zh'
+      const text = String(markdown || '').trim()
+      if (!text) {
+        if (typeof window.alert === 'function') window.alert(zh ? '这条消息里没有可导入的正文' : 'No importable text in this message')
+        return
+      }
+      let state = null
+      try {
+        const response = await fetch(`${ROUTE}/state`)
+        const body = await response.json()
+        state = body && body.ok ? body.value : null
+      } catch {
+        state = null
+      }
+      const existing = state && state.doc && typeof state.doc.markdown === 'string' ? state.doc.markdown : ''
+      let next = text
+      if (existing.trim() && typeof window.confirm === 'function') {
+        const replace = window.confirm(
+          zh
+            ? `工作台里已有 ${existing.length} 字。\n\n确定 = 替换\n取消 = 追加到末尾`
+            : `The workbench already has ${existing.length} characters.\n\nOK = replace\nCancel = append`,
+        )
+        next = replace ? text : `${existing.trimEnd()}\n\n${text}`
+      }
+      try {
+        await fetch(`${ROUTE}/state`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            version: 1,
+            prefs: (state && state.prefs) || {},
+            doc: { title: '', markdown: next, updatedAt: Date.now() },
+          }),
+        })
+      } catch (error) {
+        console.error('[dsh-wechat-typeset] 写入失败：', error)
+      }
+      bus.emit({ markdown: next })
+      try {
+        if (layoutApi && typeof layoutApi.selectPanel === 'function') layoutApi.selectPanel(PANEL_ID)
+      } catch (error) {
+        console.error('[dsh-wechat-typeset] 打开工作台失败：', error)
+      }
+    }
+
+    function AssistantImportAction(props) {
+      const [done, setDone] = React.useState(false)
+      const chatSnap = typeof props.useChat === 'function' ? props.useChat((state) => state) : null
+      const messageId = props && props.messageId ? String(props.messageId) : ''
+
+      const onClick = async () => {
+        const node = chatSnap && messageId ? findAssistantNode(chatSnap, messageId) : null
+        const markdown = node ? blocksToMarkdown(node.blocks) : ''
+        await sendDraftToPanel(markdown)
+        setDone(true)
+        setTimeout(() => setDone(false), 2200)
+      }
+
+      return React.createElement(
+        'button',
+        {
+          type: 'button',
+          onClick,
+          title: done ? '已送到公众号排版' : '导入到公众号排版',
+          'aria-label': '导入到公众号排版',
+          style: {
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: 24,
+            height: 24,
+            padding: 0,
+            border: 0,
+            background: 'transparent',
+            color: 'inherit',
+            opacity: 0.75,
+            cursor: 'pointer',
+            borderRadius: 6,
+          },
+        },
+        React.createElement(
+          'svg',
+          {
+            width: 16,
+            height: 16,
+            viewBox: '0 0 24 24',
+            fill: 'none',
+            stroke: 'currentColor',
+            strokeWidth: 1.7,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+            'aria-hidden': 'true',
+          },
+          React.createElement('rect', { x: 3.8, y: 2.8, width: 11.4, height: 18.4, rx: 2.4 }),
+          React.createElement('path', { d: 'M6.6 7.4h5.4M6.6 10.6h5.4M6.6 13.8h3' }),
+          React.createElement('path', { d: 'M17.2 9.2l2.3 2.3-4.7 4.7-2.5.4.4-2.5z' }),
+        ),
+      )
+    }
+
+    // ---------------------------------------------------------------- 注册
+    return {
+      name: 'wechat-typeset',
+      inject: ['slots', 'locale', 'layout'],
+
+      apply(ctx) {
+        const report = (stage, error) => {
+          try {
+            fetch(`${ROUTE}/hello`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                version: CLIENT_BUILD,
+                stage,
+                error: error ? String((error && error.message) || error) : null,
+              }),
+            }).catch(() => {})
+          } catch {
+            /* 报到失败不影响插件 */
+          }
+        }
+
+        let failure = null
+        const step = (label, fn) => {
+          try {
+            fn()
+            return true
+          } catch (error) {
+            failure = failure || `${label}: ${(error && error.message) || error}`
+            console.error(`[dsh-wechat-typeset] ${label} 失败：`, error)
+            return false
+          }
+        }
+
+        console.info('[dsh-wechat-typeset] apply', CLIENT_BUILD)
+
+        step('locale', () => {
+          if (ctx.locale && typeof ctx.locale.register === 'function') {
+            ctx.effect(() => ctx.locale.register(NS, DICT))
+          }
+        })
+
+        step('sidebar', () =>
+          ctx.effect(() =>
+            ctx.slots.register(
+              { name: 'sidebar.panellist', id: PANEL_ID, order: 6, label: () => '公众号排版', locale: NS },
+              (owner) => h(PanelIcon, { size: (owner && owner.size) || 16 }),
+            ),
+          ),
+        )
+
+        step('panel', () =>
+          ctx.effect(() => ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS }, Workbench)),
+        )
+
+        step('assistant-actions', () =>
+          ctx.effect(() =>
+            ctx.slots.register(
+              { name: 'conversation.chat.assistant-actions', id: 'wx-typeset', order: 40, locale: NS },
+              AssistantImportAction,
+            ),
+          ),
+        )
+
+        step('layout', () => {
+          layoutApi = ctx.layout || null
+        })
+        if (!layoutApi) console.warn('[dsh-wechat-typeset] 没有 layout 服务，关闭按钮会失效')
+
+        console.info('[dsh-wechat-typeset] registered', failure ? `（有失败：${failure}）` : 'ok')
+        report(failure ? 'apply-partial' : 'apply', failure)
+      },
+    }
+  },
+})

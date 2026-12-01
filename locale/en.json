@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "WeChat typesetting",
+    "description": "A typesetting workbench in the sidebar: turn Markdown into fully inline-styled rich text and paste it straight into the WeChat editor. Four themes, live 677px preview, compatibility checks and a draft that survives restarts."
+  }
+}

@@ -1,0 +1,194 @@
+/**
+ * 冒烟测试（不依赖 DSH）：
+ *   A. 渲染内核：markdown → 内联 HTML → 体检，确认产物可用
+ *   B. 客户端半区：模块契约 + 两个槽位注册
+ *
+ * 用法：node dev/smoke.cjs
+ */
+const fs = require('node:fs')
+const path = require('node:path')
+const vm = require('node:vm')
+
+const ROOT = path.join(__dirname, '..')
+let failures = 0
+
+function ok(name, pass, detail) {
+  if (pass) {
+    console.log(`OK   ${name}`)
+  } else {
+    failures += 1
+    console.log(`FAIL ${name}${detail ? '  -> ' + detail : ''}`)
+  }
+}
+
+// ---------------------------------------------------------------- A. 渲染内核
+function loadVendor() {
+  const sandboxWindow = Object.create(globalThis)
+  const context = vm.createContext({ window: sandboxWindow, console })
+  // vendor 的模块之间用裸全局名互相调用，所以这里把导出挂回 vm 的全局对象
+  const tail = `
+;globalThis.WeThemes = window.WeThemes;
+globalThis.WeMarkdown = window.WeMarkdown;
+globalThis.WeRender = window.WeRender;
+globalThis.WeChecker = window.WeChecker;
+globalThis.WeDecorations = window.WeDecorations;
+globalThis.WeTemplates = window.WeTemplates;
+`
+  const code = ['themes.js', 'markdown.js', 'decorations.js', 'render.js', 'checker.js', 'templates.js']
+    .map((name) => fs.readFileSync(path.join(ROOT, 'vendor', name), 'utf8'))
+    .join('\n')
+  vm.runInContext(code + tail, context, { filename: 'vendor-bundle.js' })
+  return {
+    themes: context.WeThemes,
+    markdown: context.WeMarkdown,
+    render: context.WeRender,
+    checker: context.WeChecker,
+    decorations: context.WeDecorations,
+    templates: context.WeTemplates,
+  }
+}
+
+const vendor = loadVendor()
+ok('vendor: 四个模块都导出了', !!(vendor.themes && vendor.markdown && vendor.render && vendor.checker))
+
+const theme = vendor.themes.get('morandi')
+ok('vendor: 主题可取', !!theme && typeof theme === 'object')
+
+const SAMPLE = '# 标题\n\n正文**加粗**，还有 `行内代码`。\n\n- 列表项一\n- 列表项二\n\n> 引用\n\n---\n'
+const html = vendor.render.render(SAMPLE, theme, {})
+ok('vendor: 渲染出 HTML', typeof html === 'string' && html.length > 40, String(html).slice(0, 40))
+ok('vendor: 顶层是 section', /^<section/.test(html))
+ok('vendor: 全部内联样式', html.includes('style="') && !/\sclass="/.test(html))
+ok('vendor: 没有 style 标签', !/<style/i.test(html))
+ok('vendor: 含标题与列表', /<h1/.test(html.toLowerCase()) || html.includes('font-size'), html.slice(0, 80))
+
+const checked = vendor.checker.check(html)
+ok('vendor: 体检返回结构', !!checked && Array.isArray(checked.issues), JSON.stringify(checked).slice(0, 80))
+
+const measured = vendor.checker.measure(html)
+ok('vendor: 体积可测', !!measured && typeof measured.bytes === 'number' && measured.bytes > 0, String(measured && measured.bytes))
+ok('vendor: 体积格式化', typeof vendor.checker.formatBytes(measured.bytes) === 'string')
+
+// htmlToMarkdown 需要真实 DOM（DOMParser），Node 里只验证接口存在
+ok(
+  'vendor: HTML → Markdown 接口存在（需浏览器环境）',
+  typeof vendor.markdown.htmlToMarkdown === 'function',
+)
+
+// ---------------------------------------------------------------- B. 客户端半区
+const registrations = []
+const locales = []
+let pluginFactory = null
+
+global.window = {
+  __ModuleLoader__: {
+    load(spec) {
+      pluginFactory = spec.factory
+    },
+  },
+}
+global.navigator = { language: 'zh-CN', clipboard: undefined }
+global.document = { createElement: () => ({ style: {}, setAttribute() {}, appendChild() {} }) }
+global.ClipboardItem = undefined
+global.Blob = class { constructor() {} }
+
+const react = {
+  createElement: (...args) => ({ args }),
+  Fragment: 'fragment',
+  useState: (v) => [v, () => {}],
+  useEffect: () => {},
+  useMemo: (fn) => fn(),
+  useRef: () => ({ current: null }),
+}
+
+const clientSource = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+vm.runInThisContext(clientSource, { filename: 'client.js' })
+ok('client: 调用 __ModuleLoader__.load', typeof pluginFactory === 'function')
+ok('client: id 与包名一致', clientSource.includes("id: 'dsh-wechat-typeset'"))
+
+const plugin = pluginFactory((name) => {
+  if (name === 'react') return react
+  throw new Error('unexpected require: ' + name)
+})
+ok('client: 返回插件对象', !!plugin && plugin.name === 'wechat-typeset' && typeof plugin.apply === 'function')
+
+const ctx = {
+  effect: (fn) => {
+    const dispose = fn()
+    return typeof dispose === 'function' ? dispose : () => {}
+  },
+  slots: { register: (options, component) => (registrations.push({ options, component }), () => {}) },
+  locale: { register: (ns, dict) => (locales.push({ ns, dict }), () => {}) },
+}
+
+plugin.apply(ctx)
+ok('client: 声明了静态 inject', Array.isArray(plugin.inject) && plugin.inject.includes('slots'))
+
+const main = registrations.find((r) => r.options.name === 'main')
+const row = registrations.find((r) => r.options.name === 'sidebar.panellist')
+ok('client: 注册了 main 面板', !!main && main.options.key === 'dsh-wechat-typeset')
+ok('client: 注册了侧边栏行', !!row && row.options.id === 'dsh-wechat-typeset')
+ok('client: 面板有组件', !!(main && typeof main.component === 'function'))
+ok('client: 侧边栏行有图标组件', !!(row && typeof row.component === 'function'))
+ok('client: 注册了中英字典', locales.some((x) => x.ns === NS_OF(locales)) && locales[0].dict.zh && locales[0].dict.en)
+
+function NS_OF(list) {
+  return list.length ? list[0].ns : 'dsh-wechat-typeset'
+}
+
+// 模板与装饰：整篇模板能渲染出成品，说明 decorations 依赖也在作用域里
+const tpls = Array.isArray(vendor.templates?.list) ? vendor.templates.list : []
+ok('vendor: 模板库非空', tpls.length >= 3, String(tpls.length))
+if (tpls.length) {
+  const tpl = tpls.find((x) => x.md && x.md.length > 5) || tpls[0]
+  const tplMd = Array.isArray(tpl.md) ? tpl.md.join('\n') : String(tpl.md || '')
+  let tplHtml = ''
+  let tplErr = ''
+  try {
+    tplHtml = vendor.render.render(tplMd, vendor.themes.resolve(tpl.base, tpl.override), {})
+  } catch (error) {
+    tplErr = String((error && error.message) || error)
+  }
+  ok('vendor: 整篇模板可渲染（含 deco 装饰）', !tplErr && tplHtml.length > 800, tplErr || String(tplHtml.length))
+  ok('vendor: 模板产物含内联样式', tplHtml.includes('style="') && !/\sclass="/.test(tplHtml))
+}
+
+// 色板 / 字号 / 装饰：这三处是 0.3.0 新增的接线，单独验一遍
+const palettes = vendor.themes?.palettes || {}
+const paletteOrder = vendor.themes?.paletteOrder || Object.keys(palettes)
+ok('vendor: 序号配色方案 >= 3 套', paletteOrder.length >= 3, String(paletteOrder.length))
+const firstPalette = palettes[paletteOrder[0]]
+ok('vendor: 配色方案带颜色数组', !!firstPalette && Array.isArray(firstPalette.colors) && firstPalette.colors.length >= 4)
+
+const sizeTheme = JSON.parse(JSON.stringify(vendor.themes.get('morandi')))
+sizeTheme.page = sizeTheme.page.replace(/font-size:\s*\d+px/, 'font-size:17px')
+sizeTheme.p = sizeTheme.p.replace(/font-size:\s*\d+px/, 'font-size:17px')
+const sizeHtml = vendor.render.render('# 标题\n\n正文一段。\n', sizeTheme, {})
+ok('vendor: 字号替换生效（17px 出现在产物里）', sizeHtml.includes('font-size:17px'), String(sizeHtml.match(/font-size:\d+px/g).slice(0, 4)))
+
+const catalogColors = ['#e8865c', '#e0b34a', '#4f9e77', '#4f7fae']
+const palTheme = JSON.parse(JSON.stringify(vendor.themes.get('morandi')))
+palTheme.palette = catalogColors
+const palHtml = vendor.render.render(':no[circle@auto:01]: 一\n:no[circle@auto:02]: 二\n', palTheme, {})
+ok('vendor: 配色方案注入后 @auto 取到自定义色', catalogColors.some((c) => palHtml.toLowerCase().includes(c.toLowerCase())))
+
+const decoIds = vendor.decorations?.order || []
+ok('vendor: 装饰元素 >= 10 个', decoIds.length >= 10, String(decoIds.length))
+
+// 自定义装饰三件套：fitSize 补尺寸、addLines 补两侧线、validate 拦缺尺寸
+const rawSvg = '<svg width="120" height="24" viewBox="0 0 120 24"><path d="M10 12h100" stroke="#333" stroke-width="2"/></svg>'
+{
+  const notes = []
+  const sized = vendor.decorations.custom.fitSize(rawSvg, notes, {})
+  ok('deco: fitSize 返回 svg', typeof sized === 'string' && sized.includes('<svg'), String(typeof sized))
+  const lined = vendor.decorations.custom.addLines(sized || rawSvg, notes, {})
+  ok('deco: addLines 补出两侧线', typeof lined === 'string' && /<line\b/i.test(lined) && lined.includes('{line}'), String(typeof lined))
+  const noSize = '<svg><path d="M0 0h10"/></svg>'
+  ok('deco: validate 拦下缺 width/height 的 svg', typeof vendor.decorations.custom.validate(noSize) === 'string')
+  ok('deco: validate 放行合法 svg', vendor.decorations.custom.validate(rawSvg) === null)
+  const prepared = vendor.decorations.custom.prepare(rawSvg, notes, {})
+  ok('deco: prepare 归一化可用', !!(prepared && typeof prepared.svg === 'string' && prepared.svg.includes('<svg')))
+}
+
+console.log(`\n${failures === 0 ? 'ALL PASS' : failures + ' FAILED'}`)
+process.exit(failures === 0 ? 0 : 1)

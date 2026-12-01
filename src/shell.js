@@ -1,0 +1,1821 @@
+/**
+ * 公众号排版 —— 浏览器半区。
+ *
+ * 这段代码不是被 import 的，而是被 DSH 的客户端模块加载器当成脚本文本取走、在页面里执行。约定：
+ *   1. 调用 window.__ModuleLoader__.load({ id, factory })
+ *   2. id 必须等于 package.json 里的包名
+ *   3. factory(require) 里用 require('react') 拿 React（宿主模块表提供，不要自己装）
+ *
+ * 它做三件事：
+ *   - 在左侧栏注册一行「公众号排版」（槽位 sidebar.panellist）
+ *   - 在 main 插槽注册整页工作台（点那一行由宿主切换过去）
+ *   - 把 Markdown 渲染成「全内联样式」的 HTML，再用富文本剪贴板交给微信编辑器
+ *
+ * 渲染内核（markdown / render / themes / checker / decorations / templates）移植自项目本体的
+ * 零依赖模块，在下面的 vendor 闭包里以「沙箱 window」运行，不污染全局。
+ */
+
+window.__ModuleLoader__.load({
+  id: 'dsh-wechat-typeset',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const { useEffect, useMemo, useRef, useState } = React
+
+    // ---------------------------------------------------------------- 渲染内核
+    /**
+     * vendor 只往传入的对象上「写」导出（`global.WeXxx = …`），从不读它，
+     * 所以传一个空对象就够；`document` / `setTimeout` 这些裸名字仍然解析到真实全局。
+     */
+    const vendor = (function () {
+      const window = {}
+      /* @@VENDOR@@ */
+      // vendor 的模块之间用「全局变量名」互相调用（render.js 里直接写 WeMarkdown / WeDecorations），
+      // 而沙箱 window 上的导出不会自动变成全局变量。所以在同一个作用域里补一层绑定。
+      const WeThemes = window.WeThemes
+      const WeMarkdown = window.WeMarkdown
+      const WeDecorations = window.WeDecorations
+      const WeRender = window.WeRender
+      const WeChecker = window.WeChecker
+      const WeTemplates = window.WeTemplates
+      return {
+        markdown: WeMarkdown,
+        render: WeRender,
+        themes: WeThemes,
+        checker: WeChecker,
+        decorations: WeDecorations,
+        templates: WeTemplates,
+      }
+    })()
+
+    const NS = 'dsh-wechat-typeset'
+    const ROUTE = '/dsh-wechat-typeset'
+    const PANEL_ID = 'dsh-wechat-typeset'
+    const CLIENT_BUILD = '0.3.0+build1'
+
+    const THEMES = [
+      { id: 'morandi', zh: '莫兰迪·雅', en: 'Morandi' },
+      { id: 'ink', zh: '极简·墨', en: 'Ink' },
+      { id: 'sand', zh: '暖砂·笺', en: 'Sand' },
+      { id: 'teal', zh: '松石·清', en: 'Teal' },
+    ]
+
+    const SIZES = [14, 15, 16, 17]
+
+    const SAMPLE = `# 标题：写给自己的第一行
+
+公众号后台只开放了字号、加粗、颜色这几个按钮，但**渲染端接受的样式远不止这些**。
+
+## 为什么值得折腾
+
+排版的目的不是好看，是让读者**读得下去**：
+
+- 段与段之间留出呼吸
+- 重点用颜色和留白强调，而不是满屏加粗
+- 长文用小标题切成能一口气读完的块
+
+行内还能再细一点：:color[@1:彩色文字]: 点出关键词，:bg[@2:淡底高亮]: 托住结论，:tag[@4:小标签]: 挂个分类。
+
+> 一句引用，用来把重要的话拎出来。
+
+::: tip
+提示框适合放补充说明。
+:::
+
+写完之后点「复制到公众号」，去后台 Ctrl+V 就行。
+`
+
+    /** 元素库：结构与文案取自项目本体的 ELEMENTS 表。{{sel}} 是选区占位符。 */
+    const ELEMENTS = [
+      {
+        group: '文本',
+        items: [
+          { name: '二级标题', md: '\n## 章节标题\n' },
+          { name: '三级标题', md: '\n### 小节标题\n' },
+          { name: '四级标题', md: '\n#### 段落小标题\n' },
+          { name: '正文段落', md: '\n正文段落内容\n' },
+          { name: '引用', md: '\n> 引用一句话，适合放金句或他人观点。\n' },
+          { name: '无序列表', md: '\n- 列表项一\n- 列表项二\n- 列表项三\n' },
+          { name: '有序列表', md: '\n1. 第一步\n2. 第二步\n3. 第三步\n' },
+        ],
+      },
+      {
+        group: '行内强调',
+        items: [
+          { name: '加粗', md: '**{{sel}}**', inline: true },
+          { name: '斜体', md: '*{{sel}}*', inline: true },
+          { name: '高亮', md: '=={{sel}}==', inline: true },
+          { name: '删除线', md: '~~{{sel}}~~', inline: true },
+          { name: '行内代码', md: '`{{sel}}`', inline: true },
+          { name: '链接', md: '[{{sel}}](https://mp.weixin.qq.com)', inline: true },
+        ],
+      },
+      {
+        group: '行内美化',
+        items: [
+          { name: '彩色文字', md: ':color[@1:{{sel}}]:', inline: true },
+          { name: '淡底高亮', md: ':bg[@2:{{sel}}]:', inline: true },
+          { name: '彩色下划线', md: ':ul[@3:{{sel}}]:', inline: true },
+          { name: '胶囊标签', md: ':tag[@4:{{sel}}]:', inline: true },
+          { name: '标签值对', ph: '标签', md: ':kv[@1:{{sel}}|值]:', inline: true },
+          { name: '放大一号', md: ':big[{{sel}}]:', inline: true },
+          { name: '缩小一号', md: ':small[{{sel}}]:', inline: true },
+          { name: '放大＋下划线', md: ':ul[@3::big[{{sel}}]:]:', inline: true },
+          { name: '上标', ph: '2', md: ':sup[{{sel}}]:', inline: true },
+          { name: '下标', ph: '2', md: ':sub[{{sel}}]:', inline: true },
+        ],
+      },
+      {
+        group: '序号标记',
+        items: [
+          { name: '带序号的标题', ph: '01', md: '\n## :no[circle:{{sel}}]: 章节标题\n' },
+          {
+            name: '多色序号组',
+            md:
+              '\n:no[circle@auto:01]: 第一条，序号自动换成方案第 1 色\n' +
+              ':no[circle@auto:02]: 第二条，自动换成第 2 色\n' +
+              ':no[circle@auto:03]: 第三条\n' +
+              ':no[circle@auto:04]: 第四条\n',
+          },
+          { name: '实心圆', ph: '01', md: ':no[circle:{{sel}}]:', inline: true },
+          { name: '淡色圆', ph: '02', md: ':no[soft:{{sel}}]:', inline: true },
+          { name: '空心圆', ph: '03', md: ':no[outline:{{sel}}]:', inline: true },
+          { name: '方块', ph: '04', md: ':no[square:{{sel}}]:', inline: true },
+          { name: '圆角色块', ph: '05', md: ':no[tag:{{sel}}]:', inline: true },
+          { name: '纯色数字', ph: '06', md: ':no[plain:{{sel}}]:', inline: true },
+        ],
+      },
+      {
+        group: '结构',
+        items: [
+          { name: '细线分割', md: '\n---\n' },
+          { name: '粗线分割', md: '\n::: divider bold\n:::\n' },
+          { name: '短横分割', md: '\n::: divider short\n:::\n' },
+          { name: '提示框', md: '\n::: tip\n这里放补充说明或 Tips。\n:::\n' },
+          { name: '警告框', md: '\n::: warn\n这里放需要注意的事项。\n:::\n' },
+          { name: '风险框', md: '\n::: danger\n这里放风险提示或易错点。\n:::\n' },
+          { name: '卡片容器', md: '\n::: card\n卡片内的内容。\n:::\n' },
+          { name: '表格', md: '\n| 项目 | 说明 | 备注 |\n| --- | --- | --- |\n| A | 内容 A | 正常 |\n| B | 内容 B | 注意 |\n' },
+        ],
+      },
+      {
+        group: '媒体',
+        items: [
+          { name: '图片', md: '\n![图片说明](https://mmbiz.qpic.cn/xxx/640?wx_fmt=jpeg)\n' },
+          { name: 'JS 代码块', md: '\n```js\nfunction hello() {\n  return "world";\n}\n```\n' },
+          { name: 'Python 代码块', md: '\n```python\ndef hello():\n    return "world"\n```\n' },
+        ],
+      },
+    ]
+
+    /** 模板片段：取自项目本体的 BUILTIN_SNIPPETS。 */
+    const SNIPPETS = [
+      { name: '开头引导语', md: '\n::: card\n**点击上方「蓝字」关注我们**\n\n设为星标，第一时间收到最新推送。\n:::\n' },
+      { name: '文末互动引导', md: '\n::: deco dividerDiamond\n:::\n\n::: tip\n如果这篇文章对你有帮助，欢迎 **点赞**、**在看**、**转发** 三连。\n:::\n' },
+      { name: '二维码卡片', md: '\n::: card\n**扫码关注，不迷路**\n\n长按识别下方二维码。\n\n![二维码](https://mmbiz.qpic.cn/你的二维码地址/640?wx_fmt=jpeg)\n:::\n' },
+      { name: '往期推荐', md: '\n## 往期推荐\n\n- [往期文章标题一](https://mp.weixin.qq.com)\n- [往期文章标题二](https://mp.weixin.qq.com)\n' },
+      { name: '作者卡片', md: '\n::: tip\n**关于作者**：在这里写一句话介绍自己。\n:::\n' },
+      { name: '金句卡片', md: '\n> 这里放一句全文最值得记住的话。\n' },
+      { name: '目录导读', md: '\n**本文目录**\n\n1. 第一部分：背景与现状\n2. 第二部分：核心问题\n3. 第三部分：方法与建议\n' },
+      { name: '下期预告', md: '\n::: warn\n**下期预告**：在这里预告下一篇的内容。\n:::\n' },
+    ]
+
+    /** 可机检的「AI 腔」特征：命中就给一条建议，不做改写。 */
+    const AI_RULES = [
+      { id: 'buzz', re: /(赋能|助力|深度融合|闭环|抓手|底层逻辑|护城河|颗粒度|方法论沉淀)/g, label: 'AI 高频词', hint: '换成具体动作或数字' },
+      { id: 'notonly', re: /不仅[^。！？\n]{0,40}(而且|更是|还|同时)/g, label: '「不仅…更是」句式', hint: '拆成两句，或直接说后半句' },
+      { id: 'triad', re: /(首先|第一)[，,：:]?[\s\S]{0,80}(其次|第二)[\s\S]{0,80}(最后|第三)/g, label: '三段式排比', hint: '改成两点或四点，三连最像模型' },
+      { id: 'conclusion', re: /(总而言之|综上所述|总的来说|in conclusion|to sum up)/gi, label: '套话式总结', hint: '结尾换成一句具体判断' },
+      { id: 'era', re: /(在当今|在这个[^，。\n]{0,10}(时代|环境)|随着[^，。\n]{0,12}的(快速|高速)发展)/g, label: '时代背景套话', hint: '从具体场景开头' },
+      { id: 'hope', re: /(希望(本文|这篇|以上)[^。\n]{0,12}(帮助|启发|价值))/g, label: '「希望本文…」', hint: '删掉，读者自己会判断' },
+      { id: 'delve', re: /\b(delve|ever-evolving|it'?s worth noting|moreover|furthermore|landscape of)\b/gi, label: '英文 AI 词', hint: '换成日常表达' },
+      { id: 'dash', re: /——/g, label: '破折号过多', hint: '超过 6 处，换逗号', threshold: 6 },
+      { id: 'exclaim', re: /[！!]/g, label: '感叹号过多', hint: '连续感叹号很像营销号', threshold: 5 },
+      { id: 'bold', re: /\*\*[^*\n]+\*\*/g, label: '加粗过多', hint: '重点超过 8 处等于没有重点', threshold: 8 },
+    ]
+
+    // ---------------------------------------------------------------- 字典
+    const DICT = {
+      zh: {
+        nav: '公众号排版',
+        title: '公众号排版',
+        subtitle: 'Markdown → 全内联样式富文本，粘贴即用',
+        theme: '主题',
+        template: '整篇模板',
+        templateNone: '选择…',
+        size: '字号',
+        palette: '序号配色',
+        more: '更多',
+        export: '导出备份',
+        import: '导入备份',
+        reset: '清空文稿',
+        rail: '元素',
+        railHide: '收起元素',
+        editor: '文稿',
+        preview: '预览（677px）',
+        placeholder: '把 Markdown 粘在这里，或点上面的「导入 .md / 导入 .html」。',
+        importMd: '导入 .md',
+        importHtml: '导入 .html',
+        sample: '示例文稿',
+        clear: '清空',
+        copy: '复制到公众号',
+        copied: '已复制 · 去后台 Ctrl+V',
+        copyFailed: '复制失败，试试手动全选预览',
+        copyTip: '去公众号后台 Ctrl+V。图片需要先在「素材库」上传，外链图片贴不进去。',
+        chars: '字',
+        bytes: '体积',
+        issues: '体检',
+        noIssues: '没有发现兼容性问题',
+        issueCount: (n) => `${n} 项需要看一眼`,
+        saving: '保存中…',
+        saved: '已保存',
+        close: '关闭',
+        closeHint: '回到对话（Esc）',
+        decoDivider: '分割线（自动补两侧线）',
+        elementsLib: '元素库',
+        syncOn: '同步滚动：开',
+        syncOff: '同步滚动：关',
+        templateDefault: '默认外观',
+        undo: '撤销',
+        undoHint: '撤销（Ctrl+Z）',
+        redoHint: '重做（Ctrl+Shift+Z）',
+        customDecos: '自定义装饰',
+        uploadSvg: '上传 SVG',
+        uploadSvgHint: '支持从网上下载的 SVG；会自动去掉 <script>、套好尺寸，{main} / {line} 会替换成主题色。',
+        decoBlock: '块级（独占一行）',
+        decoInline: '行内（跟随文字）',
+        remove: '删除',
+        pasteClipboard: '读剪贴板',
+        pasteHint: '把复制到的对话内容直接读进来',
+        exportHtml: '导出 HTML',
+        help: '帮助',
+        helpTitle: '三分钟上手',
+        aiTitle: '去 AI 味',
+        aiClean: '没检出明显的 AI 腔',
+        aiCount: (n) => `${n} 处 AI 腔`,
+        imgHint: (n) => `${n} 张图片：需先在素材库上传`,
+        snippets: '模板片段',
+        decos: '装饰元素',
+        onboardTitle: '三步把它用起来',
+        onboardStep1: '左边粘贴或写 Markdown（也可以导入 .md / .html）',
+        onboardStep2: '右上角选主题、字号、序号配色；想直接看效果就选一个整篇模板',
+        onboardStep3: '点「复制到公众号」，去后台 Ctrl+V',
+        onboardTip: '不需要账号、不需要 AppSecret——它只管把样式带进编辑器。',
+        onboardStart: '先载入示例',
+        onboardBlank: '从空白开始',
+        onboardPick: '或者挑一个整篇模板：',
+        onboardDismiss: '不再显示',
+        helpTips: [
+          '为什么复制能带样式：微信编辑器只开放几个按钮，但渲染端接受完整内联样式。',
+          '图片：外链图片贴不进去，需要先在公众号「素材库」上传，再在正文里插入。',
+          '代码块：微信对 pre 支持一般，长代码建议转成图片或表格。',
+          '结构体检：底部会提示段落过长、加粗过多这类问题。',
+          '去 AI 味：只标出特征，不改写；改写交给对话里的 Agent。',
+          '草稿会自动保存，重启 DSH 后还在；「更多」里可以导出/导入备份。',
+          '按 Esc 或右上角「关闭」回到对话。',
+        ],
+      },
+      en: {
+        nav: 'WeChat typeset',
+        title: 'WeChat typesetting',
+        subtitle: 'Markdown → fully inline-styled rich text, ready to paste',
+        theme: 'Theme',
+        template: 'Template',
+        templateNone: 'Pick…',
+        size: 'Size',
+        palette: 'Number colors',
+        more: 'More',
+        export: 'Export backup',
+        import: 'Import backup',
+        reset: 'Clear draft',
+        rail: 'Elements',
+        railHide: 'Hide elements',
+        editor: 'Draft',
+        preview: 'Preview (677px)',
+        placeholder: 'Paste Markdown here, or use “Import .md / .html”.',
+        importMd: 'Import .md',
+        importHtml: 'Import .html',
+        sample: 'Sample',
+        clear: 'Clear',
+        copy: 'Copy to WeChat',
+        copied: 'Copied · paste into the editor',
+        copyFailed: 'Copy failed — select the preview manually',
+        copyTip: 'Paste into the WeChat editor. Images must be uploaded to the account’s material library first.',
+        chars: 'chars',
+        bytes: 'size',
+        issues: 'Checks',
+        noIssues: 'No compatibility issues found',
+        issueCount: (n) => `${n} thing(s) to look at`,
+        saving: 'Saving…',
+        saved: 'Saved',
+        close: 'Close',
+        closeHint: 'Back to the conversation (Esc)',
+        decoDivider: 'Divider (auto side lines)',
+        elementsLib: 'Elements',
+        syncOn: 'Sync scroll: on',
+        syncOff: 'Sync scroll: off',
+        templateDefault: 'Default look',
+        undo: 'Undo',
+        undoHint: 'Undo (Ctrl+Z)',
+        redoHint: 'Redo (Ctrl+Shift+Z)',
+        customDecos: 'Custom decorations',
+        uploadSvg: 'Upload SVG',
+        uploadSvgHint: 'Any SVG downloaded from the web; <script> is stripped, size is fitted, {main} / {line} become theme colors.',
+        decoBlock: 'Block (own line)',
+        decoInline: 'Inline (follows text)',
+        remove: 'Remove',
+        pasteClipboard: 'Read clipboard',
+        pasteHint: 'Bring copied conversation text straight in',
+        exportHtml: 'Export HTML',
+        help: 'Help',
+        helpTitle: 'Three-minute start',
+        aiTitle: 'AI smell',
+        aiClean: 'No obvious AI tells',
+        aiCount: (n) => `${n} AI tell(s)`,
+        imgHint: (n) => `${n} image(s): upload to the material library first`,
+        snippets: 'Snippets',
+        decos: 'Decorations',
+        onboardTitle: 'Three steps',
+        onboardStep1: 'Paste or write Markdown on the left (or import .md / .html)',
+        onboardStep2: 'Pick a theme, size and number palette; or load a full template',
+        onboardStep3: 'Hit “Copy to WeChat”, then paste into the editor',
+        onboardTip: 'No account, no AppSecret — it only carries styles into the editor.',
+        onboardStart: 'Load the sample',
+        onboardBlank: 'Start blank',
+        onboardPick: 'Or pick a full template:',
+        onboardDismiss: 'Don’t show again',
+        helpTips: [
+          'Why copying keeps styles: the editor exposes few buttons, but rendering accepts full inline CSS.',
+          'Images: external links cannot be pasted; upload them to the material library first.',
+          'Code blocks: WeChat handles <pre> poorly; consider an image or a table.',
+          'Checks: the footer flags long paragraphs and too much bold.',
+          'AI smell: only flags traits; rewriting is left to the agent.',
+          'Drafts are saved locally; “More” exports and imports a backup.',
+          'Press Esc or “Close” to return to the conversation.',
+        ],
+      },
+    }
+
+    function currentLang() {
+      return typeof navigator !== 'undefined' && /^zh/i.test(navigator.language || '') ? 'zh' : 'en'
+    }
+
+    function fallbackT(key, params) {
+      const dict = DICT[currentLang()]
+      const value = dict[key] ?? DICT.en[key] ?? key
+      return typeof value === 'function' ? value(params) : value
+    }
+
+    function translator(props) {
+      const fromHost = props && typeof props.t === 'function' ? props.t : null
+      return (key, params) => {
+        if (fromHost) {
+          try {
+            const v = fromHost(key, params)
+            if (v && v !== key) return v
+          } catch {
+            /* 退回本地字典 */
+          }
+        }
+        return fallbackT(key, params)
+      }
+    }
+
+    // ---------------------------------------------------------------- 主题 / 渲染 / 体检
+    function paletteList() {
+      try {
+        const palettes = vendor.themes.palettes || {}
+        const order = vendor.themes.paletteOrder || Object.keys(palettes)
+        return order
+          .map((id) => {
+            const item = palettes[id]
+            return item ? { id, name: item.name || id, colors: item.colors || [] } : null
+          })
+          .filter(Boolean)
+      } catch {
+        return []
+      }
+    }
+
+    /**
+     * 照抄项目本体的 currentTheme()：深拷贝主题 → 改字号 → 挂序号配色。
+     * 直接改主题模板里的 font-size，比事后替换渲染结果干净。
+     */
+    function buildTheme(options) {
+      const { themeId, size, paletteId, template } = options
+      let th
+      if (template) {
+        try {
+          th = vendor.themes.resolve(template.base, template.override)
+        } catch {
+          th = null
+        }
+      }
+      if (!th) {
+        try {
+          th = vendor.themes.get(themeId)
+        } catch {
+          th = vendor.themes.get('morandi')
+        }
+      }
+      th = JSON.parse(JSON.stringify(th))
+      if (size && size !== 15) {
+        const s = `${size}px`
+        for (const key of ['page', 'p', 'li']) {
+          if (typeof th[key] === 'string') th[key] = th[key].replace(/font-size:\s*\d+px/, `font-size:${s}`)
+        }
+      }
+      const palettes = paletteList()
+      const palette = palettes.find((item) => item.id === paletteId) || palettes[0]
+      th.palette = palette ? palette.colors.slice() : []
+      return th
+    }
+
+    function renderArticle(markdown, theme) {
+      try {
+        const html = vendor.render.render(markdown || '', theme, {})
+        let issues = []
+        try {
+          const result = vendor.checker.check(html)
+          issues = Array.isArray(result?.issues) ? result.issues : []
+        } catch {
+          issues = []
+        }
+        return { html, issues, error: '' }
+      } catch (error) {
+        return { html: '', issues: [], error: error instanceof Error ? error.message : String(error) }
+      }
+    }
+
+    function measureOf(html) {
+      try {
+        return vendor.checker.measure(html)
+      } catch {
+        return { bytes: 0, limit: 10 * 1024 * 1024, ratio: 0, risk: 'ok', svg: {}, img: {}, text: {}, style: {}, top: [] }
+      }
+    }
+
+    /** 悬停时看得到的体积明细：总量、四类分项、偏大块及其在正文中的位置。 */
+    function volumeDetail(volume, t) {
+      try {
+        const fmt = vendor.checker.formatBytes
+        const zh = currentLang() === 'zh'
+        const svg = volume.svg || {}
+        const img = volume.img || {}
+        const lines = [
+          `${zh ? '总量' : 'total'} ${fmt(volume.bytes)} / ${fmt(volume.limit)} · ${Math.round(volume.ratio * 100)}%`,
+          `${zh ? '装饰 SVG' : 'decor SVG'} ${fmt(svg.bytes || 0)}（${svg.count || 0} ${zh ? '块，最大' : 'blocks, max'} ${fmt(svg.max || 0)}）`,
+          `${zh ? '图片' : 'images'} ${img.count || 0} ${zh ? '张' : ''} ${fmt(img.bytes || 0)}`,
+          `${zh ? '正文' : 'text'} ${fmt(volume.text?.bytes || 0)}`,
+          `${zh ? '标签样式' : 'styles'} ${fmt(volume.style?.bytes || 0)}`,
+        ]
+        const top = (volume.top || []).filter((block) => block.bytes > 32 * 1024).slice(0, 4)
+        if (top.length) {
+          lines.push('')
+          lines.push(zh ? `偏大 ${top.length} 块（单块 32 KB 标黄 / 128 KB 标红）：` : `${top.length} oversized block(s):`)
+          for (const block of top) {
+            lines.push(`  第 ${block.no} 块 ${fmt(block.bytes)} · ${zh ? '正文' : 'at'} ${Math.round((block.at || 0) * 100)}% ${zh ? '处' : ''}`)
+          }
+        }
+        return lines.join('\n')
+      } catch {
+        return ''
+      }
+    }
+
+    function aiSmell(markdown) {
+      const text = markdown || ''
+      if (!text.trim()) return []
+      const found = []
+      for (const rule of AI_RULES) {
+        rule.re.lastIndex = 0
+        const hits = text.match(rule.re) || []
+        if (!hits.length) continue
+        if (rule.threshold && hits.length <= rule.threshold) continue
+        found.push({ id: rule.id, label: rule.label, hint: rule.hint, count: hits.length })
+      }
+      const paragraphs = text
+        .split(/\n{2,}/)
+        .map((p) => p.trim())
+        .filter((p) => p.length > 30 && !/^[#>\-|]/.test(p))
+      if (paragraphs.length >= 4) {
+        const lens = paragraphs.map((p) => p.length)
+        const mean = lens.reduce((a, b) => a + b, 0) / lens.length
+        const sd = Math.sqrt(lens.reduce((a, b) => a + (b - mean) ** 2, 0) / lens.length)
+        if (mean > 0 && sd / mean < 0.25) {
+          found.push({ id: 'even', label: '每段长度太整齐', hint: '把一段拆短、把一段写长', count: paragraphs.length })
+        }
+      }
+      return found
+    }
+
+    function countImages(markdown) {
+      return ((markdown || '').match(/!\[[^\]]*\]\([^)]+\)/g) || []).length
+    }
+
+    function templateList() {
+      try {
+        return Array.isArray(vendor.templates?.list) ? vendor.templates.list : []
+      } catch {
+        return []
+      }
+    }
+
+    function templateMarkdown(tpl) {
+      if (!tpl) return ''
+      if (Array.isArray(tpl.md)) return tpl.md.join('\n')
+      return typeof tpl.md === 'string' ? tpl.md : ''
+    }
+
+    function decorationList() {
+      try {
+        const map = vendor.decorations?.map || {}
+        const order = vendor.decorations?.order || Object.keys(map)
+        return order
+          .map((id) => ({ id, name: (map[id] && (map[id].name || map[id].label)) || id }))
+          .filter(Boolean)
+      } catch {
+        return []
+      }
+    }
+
+    // ---------------------------------------------------------------- 剪贴板
+    async function copyRichText(html, plain) {
+      const richBlob = new Blob([html], { type: 'text/html' })
+      const plainBlob = new Blob([plain], { type: 'text/plain' })
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({ 'text/html': richBlob, 'text/plain': plainBlob }),
+          ])
+          return true
+        } catch {
+          /* 落到下面的兜底 */
+        }
+      }
+      const holder = document.createElement('div')
+      holder.setAttribute('contenteditable', 'true')
+      holder.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;pointer-events:none;white-space:pre-wrap;'
+      holder.innerHTML = html
+      document.body.appendChild(holder)
+      try {
+        const range = document.createRange()
+        range.selectNodeContents(holder)
+        const selection = window.getSelection()
+        selection.removeAllRanges()
+        selection.addRange(range)
+        return document.execCommand('copy')
+      } finally {
+        holder.remove()
+        window.getSelection()?.removeAllRanges()
+      }
+    }
+
+    /** 宿主 layout 服务：用来把面板关掉、回到对话。 */
+    let layoutApi = null
+
+    /** 消息按钮与工作台之间的内存事件总线（同页模块，不依赖宿主）。 */
+    const bus = {
+      listeners: new Set(),
+      on(fn) {
+        this.listeners.add(fn)
+        return () => this.listeners.delete(fn)
+      },
+      emit(payload) {
+        for (const fn of this.listeners) {
+          try {
+            fn(payload)
+          } catch (error) {
+            console.error('[dsh-wechat-typeset] 总线回调失败：', error)
+          }
+        }
+      },
+    }
+    function closePanel() {
+      try {
+        if (layoutApi && typeof layoutApi.selectPanel === 'function') {
+          layoutApi.selectPanel(null)
+          return true
+        }
+      } catch (error) {
+        console.error('[dsh-wechat-typeset] 关闭面板失败：', error)
+      }
+      return false
+    }
+
+    // ---------------------------------------------------------------- 样式
+    const CSS = `
+.wt-root{--wt-border:var(--dsw-alias-border-l1,#0000000a);--wt-line:var(--dsw-alias-border-l2,#0000001a);
+--wt-ink:var(--dsw-alias-label-primary,#1f2328);--wt-muted:var(--dsw-alias-label-secondary,#667085);
+--wt-surface:var(--dsw-alias-bg-layer-2,#fff);--wt-canvas:var(--dsw-alias-bg-module-platform,#f7f8fa);
+--wt-accent:var(--dsw-alias-brand-primary-new-color,var(--dsw-alias-brand-primary,#4d6bfe));
+position:relative;display:flex;flex-direction:column;width:100%;height:100%;min-height:320px;
+background:var(--wt-canvas);color:var(--wt-ink);overflow:hidden}
+.wt-head{flex:none;display:flex;align-items:center;gap:8px;padding:9px 14px;border-bottom:1px solid var(--wt-line);background:var(--wt-surface);flex-wrap:wrap}
+.wt-name{font-size:14px;font-weight:650;letter-spacing:-.01em}
+.wt-sub{font-size:11.5px;color:var(--wt-muted)}
+.wt-spacer{flex:1;min-width:8px}
+.wt-field{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--wt-muted)}
+.wt-select{height:27px;max-width:160px;border-radius:8px;border:1px solid var(--wt-line);background:var(--wt-surface);
+color:var(--wt-ink);font-size:12.5px;padding:0 6px;outline:none}
+.wt-select:focus-visible{border-color:var(--wt-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--wt-accent) 14%,transparent)}
+.wt-btn{box-sizing:border-box;height:27px;padding:0 10px;border-radius:8px;border:1px solid var(--wt-line);
+background:var(--wt-surface);color:var(--wt-ink);font-size:12.5px;cursor:pointer;white-space:nowrap}
+.wt-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04))}
+.wt-btn:active{transform:translateY(1px)}
+.wt-btn-primary{background:var(--wt-accent);border-color:transparent;color:#fff;font-weight:600}
+.wt-btn-primary:hover{filter:brightness(1.06)}
+.wt-body{flex:1;min-height:0;display:flex}
+.wt-pane{display:flex;flex-direction:column;min-width:0}
+.wt-pane-rail{flex:none;width:212px;border-right:1px solid var(--wt-line);background:var(--wt-surface);overflow-y:auto}
+.wt-pane-editor{flex:1;border-right:1px solid var(--wt-line);background:var(--wt-surface);position:relative}
+.wt-pane-preview{flex:none;width:717px;max-width:46%;background:var(--wt-canvas)}
+.wt-pane-head{flex:none;display:flex;align-items:center;gap:7px;padding:7px 12px;border-bottom:1px solid var(--wt-border);
+font-size:12px;color:var(--wt-muted)}
+.wt-editor{flex:1;min-height:0;resize:none;border:0;outline:none;padding:16px 18px;background:transparent;color:var(--wt-ink);
+font:13.5px/1.85 ui-monospace,SFMono-Regular,Menlo,Consolas,"PingFang SC",monospace;tab-size:2}
+.wt-preview-scroll{flex:1;min-height:0;overflow:auto;padding:16px}
+.wt-paper{width:677px;max-width:100%;margin:0 auto;background:var(--wt-surface);border:1px solid var(--wt-border);
+border-radius:10px;padding:22px 26px;min-height:120px}
+.wt-empty{color:var(--wt-muted);font-size:13px;text-align:center;padding:60px 0}
+.wt-foot{flex:none;display:flex;align-items:center;gap:11px;padding:6px 14px;border-top:1px solid var(--wt-line);
+background:var(--wt-surface);font-size:12px;color:var(--wt-muted);overflow:hidden}
+.wt-badge{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.wt-dot{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-state-success,#12b76a)}
+.wt-dot-warn{background:var(--dsw-alias-state-warning,#f79009)}
+.wt-dot-bad{background:var(--dsw-alias-state-error,#f04438)}
+.wt-issues{display:flex;gap:10px;flex-wrap:nowrap;overflow:hidden}
+.wt-issue{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px}
+.wt-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+/* 左侧元素库 */
+.wt-group{border-bottom:1px solid var(--wt-border)}
+.wt-group-head{width:100%;display:flex;align-items:center;gap:6px;padding:8px 12px;border:0;background:transparent;
+color:var(--wt-ink);font-size:12.5px;font-weight:600;cursor:pointer;text-align:left}
+.wt-group-head:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04))}
+.wt-caret{width:10px;color:var(--wt-muted);font-size:10px}
+.wt-group-body{display:flex;flex-wrap:wrap;gap:5px;padding:0 10px 10px}
+.wt-chip{border:1px solid var(--wt-line);background:var(--wt-surface);border-radius:7px;padding:4px 8px;
+font-size:12px;color:var(--wt-ink);cursor:pointer;white-space:nowrap}
+.wt-chip:hover{border-color:var(--wt-accent);color:var(--wt-accent)}
+.wt-deco{display:inline-flex;align-items:center;justify-content:center;min-width:30px;height:26px;padding:0 6px;
+border:1px solid var(--wt-line);border-radius:7px;background:var(--wt-surface);font-size:11px;cursor:pointer}
+.wt-deco:hover{border-color:var(--wt-accent)}
+/* 新手引导 */
+.wt-onboard{padding:26px 28px;max-width:620px}
+.wt-onboard h3{margin:0 0 6px;font-size:16px;font-weight:650}
+.wt-onboard p{margin:0 0 14px;font-size:12.5px;color:var(--wt-muted);line-height:1.7}
+.wt-steps{display:flex;flex-direction:column;gap:9px;margin:0 0 16px}
+.wt-step{display:flex;gap:9px;align-items:flex-start;font-size:13px;line-height:1.6}
+.wt-step-n{flex:none;width:20px;height:20px;border-radius:6px;background:color-mix(in srgb,var(--wt-accent) 12%,transparent);
+color:var(--wt-accent);font-size:11.5px;font-weight:700;display:grid;place-items:center}
+.wt-onboard-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+.wt-tpl-list{display:flex;flex-wrap:wrap;gap:7px}
+.wt-tpl{text-align:left;border:1px solid var(--wt-line);background:var(--wt-surface);border-radius:10px;
+padding:7px 10px;cursor:pointer;max-width:190px}
+.wt-tpl:hover{border-color:var(--wt-accent)}
+.wt-tpl b{display:block;font-size:12.5px;font-weight:600}
+.wt-tpl span{display:block;color:var(--wt-muted);font-size:11px;margin-top:2px;line-height:1.45}
+.wt-help{position:absolute;right:12px;top:48px;z-index:5;width:340px;background:var(--wt-surface);
+border:1px solid var(--wt-line);border-radius:12px;box-shadow:0 12px 32px -12px rgba(0,0,0,.28);padding:13px 15px}
+.wt-help h4{margin:0 0 7px;font-size:13px;font-weight:650}
+.wt-help ol{margin:0;padding-left:17px;font-size:12.5px;line-height:1.7}
+.wt-help li{margin-bottom:5px}
+.wt-menu{position:absolute;right:12px;top:48px;z-index:6;background:var(--wt-surface);border:1px solid var(--wt-line);
+border-radius:10px;box-shadow:0 12px 32px -12px rgba(0,0,0,.28);padding:6px;min-width:150px}
+.wt-menu button{display:block;width:100%;text-align:left;border:0;background:transparent;border-radius:7px;
+padding:7px 10px;font-size:12.5px;color:var(--wt-ink);cursor:pointer}
+.wt-menu button:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04))}
+.wt-btn-on{background:color-mix(in srgb,var(--wt-accent) 12%,transparent);border-color:color-mix(in srgb,var(--wt-accent) 40%,transparent);color:var(--wt-accent)}
+.wt-rail-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;padding:9px 12px;
+background:var(--wt-surface);border-bottom:1px solid var(--wt-line);color:var(--wt-ink)}
+.wt-rail-head svg{color:var(--wt-accent)}
+.wt-rail-title{font-size:12.5px;font-weight:650;letter-spacing:-.01em}
+.wt-pane-title{font-size:12px;font-weight:600;color:var(--wt-ink)}
+.wt-pane-head svg{color:var(--wt-muted);flex:none}
+.wt-custom-deco{display:inline-flex;align-items:center;gap:2px}
+.wt-deco-del{border:0;background:transparent;color:var(--wt-muted);cursor:pointer;font-size:12px;line-height:1;padding:2px 3px;border-radius:4px}
+.wt-deco-del:hover{color:var(--dsw-alias-state-error,#f04438)}
+.wt-copy-tip{font-size:12px;color:var(--wt-muted);border-left:2px solid var(--wt-accent);padding-left:8px;
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
+@media (max-width:1240px){.wt-pane-preview{width:100%;max-width:none}.wt-body{flex-direction:column}.wt-pane-rail{width:100%;max-height:180px}}
+`
+
+    // ---------------------------------------------------------------- 图标
+    function PanelIcon(props) {
+      const size = (props && props.size) || 16
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' },
+        h('rect', { x: 3.6, y: 2.6, width: 12.4, height: 18.8, rx: 2.6, strokeWidth: 1.7 }),
+        h('path', { d: 'M6.6 7.2h6.4M6.6 10.4h6.4M6.6 13.6h3.4', strokeWidth: 1.5, strokeLinecap: 'round' }),
+        h('path', { d: 'M17.6 8.6l2.6 2.6-5.4 5.4-2.8.4.4-2.8z', strokeWidth: 1.6, strokeLinejoin: 'round' }),
+      )
+    }
+
+    /** 元素库：叠起来的三层。 */
+    function IconLayers(props) {
+      const size = (props && props.size) || 14
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' },
+        h('path', { d: 'M12 3.2 3.6 7.4 12 11.6l8.4-4.2z', strokeWidth: 1.6, strokeLinejoin: 'round' }),
+        h('path', { d: 'M3.6 12 12 16.2 20.4 12', strokeWidth: 1.6, strokeLinejoin: 'round' }),
+        h('path', { d: 'M3.6 16.6 12 20.8l8.4-4.2', strokeWidth: 1.6, strokeLinejoin: 'round' }),
+      )
+    }
+
+    /** 文稿：带笔的纸。 */
+    function IconPencil(props) {
+      const size = (props && props.size) || 14
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' },
+        h('rect', { x: 3.6, y: 2.8, width: 12, height: 18.4, rx: 2.4, strokeWidth: 1.6 }),
+        h('path', { d: 'M6.6 7.4h5.6M6.6 10.6h5.6M6.6 13.8h3', strokeWidth: 1.5, strokeLinecap: 'round' }),
+        h('path', { d: 'M17.4 8.8l2.4 2.4-4.9 4.9-2.6.4.4-2.6z', strokeWidth: 1.6, strokeLinejoin: 'round' }),
+      )
+    }
+
+    /** 预览：手机视口。 */
+    function IconPhone(props) {
+      const size = (props && props.size) || 14
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' },
+        h('rect', { x: 6.4, y: 2.4, width: 11.2, height: 19.2, rx: 2.6, strokeWidth: 1.6 }),
+        h('path', { d: 'M10.6 5.2h2.8', strokeWidth: 1.5, strokeLinecap: 'round' }),
+        h('path', { d: 'M10.8 18.6h2.4', strokeWidth: 1.5, strokeLinecap: 'round' }),
+      )
+    }
+
+    // ---------------------------------------------------------------- 状态读写
+    async function loadState() {
+      try {
+        const response = await fetch(`${ROUTE}/state`)
+        const body = await response.json()
+        return body && body.ok ? body.value : null
+      } catch {
+        return null
+      }
+    }
+
+    let saveTimer = 0
+    function saveStateSoon(snapshot) {
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        saveTimer = 0
+        fetch(`${ROUTE}/state`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(snapshot),
+        }).catch(() => {})
+      }, 700)
+    }
+
+    // ---------------------------------------------------------------- 工作台
+    function Workbench(props) {
+      const t = translator(props)
+      const [markdown, setMarkdown] = useState('')
+      // 外观：取消独立主题，改为「模板即外观」。look=null 时用默认的莫兰迪。
+      const [look, setLook] = useState(null)
+      const [size, setSize] = useState(15)
+      const [paletteId, setPaletteId] = useState('fresh')
+      const [copied, setCopied] = useState('')
+      const [loaded, setLoaded] = useState(false)
+      const [saving, setSaving] = useState(false)
+      const [onboarded, setOnboarded] = useState(true)
+      const [helpOpen, setHelpOpen] = useState(false)
+      const [menuOpen, setMenuOpen] = useState(false)
+      const [railOpen, setRailOpen] = useState(true)
+      const [openGroups, setOpenGroups] = useState({})
+      const [showCopyTip, setShowCopyTip] = useState(false)
+      const [customDecos, setCustomDecos] = useState(() => safeCustomList())
+      const [decoMode, setDecoMode] = useState('block')
+      const [notice, setNotice] = useState('')
+      const [syncScroll, setSyncScroll] = useState(true)
+      const previewRef = useRef(null)
+      const syncing = useRef(false)
+      const taRef = useRef(null)
+      const mdInput = useRef(null)
+      const htmlInput = useRef(null)
+      const bakInput = useRef(null)
+      const svgInput = useRef(null)
+      // 撤回栈：past/future 存的是「上一次的 markdown」
+      const past = useRef([])
+      const future = useRef([])
+      const lastPushAt = useRef(0)
+
+      const templates = useMemo(() => templateList(), [])
+      const palettes = useMemo(() => paletteList(), [])
+      const decorations = useMemo(() => decorationList(), [])
+
+      /** 记录一步历史（600ms 内的连续输入合并成一步）。 */
+      const commit = (next) => {
+        if (next === markdown) return
+        const now = Date.now()
+        if (now - lastPushAt.current < 600 && past.current.length > 0) {
+          past.current[past.current.length - 1] = markdown
+        } else {
+          past.current.push(markdown)
+          if (past.current.length > 120) past.current.shift()
+        }
+        lastPushAt.current = now
+        future.current = []
+        setMarkdown(next)
+      }
+
+      const undo = () => {
+        if (!past.current.length) return
+        const previous = past.current.pop()
+        future.current.push(markdown)
+        lastPushAt.current = 0
+        setMarkdown(previous)
+      }
+
+      const redo = () => {
+        if (!future.current.length) return
+        const next = future.current.pop()
+        past.current.push(markdown)
+        lastPushAt.current = 0
+        setMarkdown(next)
+      }
+
+      /** 按比例同步滚动：两边内容高度不同，用进度比映射；用锁避免互相触发。 */
+      const syncFrom = (side) => {
+        if (!syncScroll || syncing.current) return
+        const editor = taRef.current
+        const preview = previewRef.current
+        if (!editor || !preview) return
+        const from = side === 'editor' ? editor : preview
+        const to = side === 'editor' ? preview : editor
+        const fromMax = from.scrollHeight - from.clientHeight
+        const toMax = to.scrollHeight - to.clientHeight
+        if (fromMax <= 0 || toMax <= 0) return
+        const ratio = from.scrollTop / fromMax
+        syncing.current = true
+        to.scrollTop = Math.max(0, Math.min(toMax, ratio * toMax))
+        requestAnimationFrame(() => {
+          syncing.current = false
+        })
+      }
+
+      const flash = (message) => {
+        setNotice(message)
+        setTimeout(() => setNotice(''), 2200)
+      }
+
+      // Esc：先关浮层，再关面板；Ctrl+Z / Ctrl+Shift+Z 撤回重做
+      useEffect(() => {
+        const onKey = (event) => {
+          if (event.key === 'Escape') {
+            if (helpOpen) setHelpOpen(false)
+            else if (menuOpen) setMenuOpen(false)
+            else closePanel()
+            return
+          }
+          const mod = event.ctrlKey || event.metaKey
+          if (!mod) return
+          const key = String(event.key || '').toLowerCase()
+          if (key === 'z') {
+            event.preventDefault()
+            if (event.shiftKey) redo()
+            else undo()
+          } else if (key === 'y') {
+            event.preventDefault()
+            redo()
+          }
+        }
+        document.addEventListener('keydown', onKey)
+        return () => document.removeEventListener('keydown', onKey)
+      }, [helpOpen, menuOpen, markdown])
+
+      // 来自消息按钮的稿子：按钮已经把内容写进宿主，这里只管切到内存
+      useEffect(
+        () =>
+          bus.on((payload) => {
+            if (payload && typeof payload.markdown === 'string') {
+              setMarkdown(payload.markdown)
+              setOnboarded(true)
+            }
+          }),
+        [],
+      )
+
+      useEffect(() => {
+        let alive = true
+        loadState().then((state) => {
+          if (!alive) return
+          if (state) {
+            const prefs = state.prefs || {}
+            if (typeof state.doc?.markdown === 'string' && state.doc.markdown !== '') setMarkdown(state.doc.markdown)
+            if (typeof prefs.size === 'number' && prefs.size >= 12 && prefs.size <= 20) setSize(prefs.size)
+            if (typeof prefs.palette === 'string' && prefs.palette) setPaletteId(prefs.palette)
+            if (typeof prefs.template === 'string' && prefs.template) {
+              const tpl = templateList().find((item) => item.id === prefs.template)
+              if (tpl) setLook(tpl)
+            }
+            setOnboarded(prefs.onboarded === true)
+          }
+          setLoaded(true)
+        })
+        return () => {
+          alive = false
+        }
+      }, [])
+
+      useEffect(() => {
+        if (!loaded) return
+        setSaving(true)
+        saveStateSoon({
+          version: 1,
+          prefs: { template: look ? look.id : '', size, palette: paletteId, onboarded },
+          doc: { title: '', markdown, updatedAt: Date.now() },
+        })
+        const id = setTimeout(() => setSaving(false), 900)
+        return () => clearTimeout(id)
+      }, [markdown, look, size, paletteId, onboarded, loaded])
+
+      const themeObj = useMemo(
+        () => buildTheme({ themeId: 'morandi', size, paletteId, template: look }),
+        [size, paletteId, look],
+      )
+
+      const rendered = useMemo(() => renderArticle(markdown, themeObj), [markdown, themeObj])
+      const volume = useMemo(() => measureOf(rendered.html), [rendered.html])
+      const aiIssues = useMemo(() => aiSmell(markdown), [markdown])
+      const images = useMemo(() => countImages(markdown), [markdown])
+      const chars = markdown.length
+      const empty = markdown.trim() === ''
+
+      /** 在光标处插入；inline 元素会把选中文字包起来。 */
+      const insertSnippet = (item) => {
+        const el = taRef.current
+        const source = markdown
+        const start = el ? el.selectionStart : source.length
+        const end = el ? el.selectionEnd : source.length
+        const selected = source.slice(start, end)
+        const zh = currentLang() === 'zh'
+        const placeholder = item.ph || (zh ? '文字' : 'text')
+        let text = item.md
+        if (item.inline || text.includes('{{sel}}')) text = text.replace('{{sel}}', selected || placeholder)
+        const next = source.slice(0, start) + text + source.slice(end)
+        commit(next)
+        setOnboarded(true)
+        requestAnimationFrame(() => {
+          if (!el) return
+          el.focus()
+          const anchor = selected ? start + text.length : start + Math.max(0, text.indexOf(placeholder)) + placeholder.length
+          const pos = Math.max(start, Math.min(next.length, anchor))
+          el.setSelectionRange(pos, pos)
+        })
+      }
+
+      const applyTemplate = (id) => {
+        if (!id) {
+          setLook(null)
+          return
+        }
+        const tpl = templates.find((item) => item.id === id)
+        if (!tpl) return
+        if (!empty && typeof window.confirm === 'function') {
+          const zh = currentLang() === 'zh'
+          if (!window.confirm(zh ? '载入模板会替换当前文稿，继续？' : 'Loading a template replaces the draft. Continue?')) return
+        }
+        commit(templateMarkdown(tpl))
+        setLook(tpl)
+        if (typeof tpl.size === 'number' && tpl.size >= 12 && tpl.size <= 20) setSize(tpl.size)
+        setOnboarded(true)
+      }
+
+      const onCopy = async () => {
+        if (!rendered.html) return
+        // ≥8 MB 先确认：粘贴后微信还会重写 DOM，体积会再涨，不能贴着 10 MB 才提醒
+        if (volume.ratio >= 0.8 && typeof window.confirm === 'function') {
+          const zh = currentLang() === 'zh'
+          const fmt = vendor.checker.formatBytes
+          const biggest = (volume.top && volume.top[0]) || null
+          const detail = biggest
+            ? zh
+              ? `最大一块 ${fmt(biggest.bytes)}，位于正文 ${Math.round((biggest.at || 0) * 100)}% 处。`
+              : `Largest block ${fmt(biggest.bytes)} at ${Math.round((biggest.at || 0) * 100)}% of the body.`
+            : ''
+          const message = zh
+            ? `当前约 ${fmt(volume.bytes)}，上限约 ${fmt(volume.limit)}，粘贴后很可能提示超过 10 兆保存失败。\n${detail}\n\n仍要复制吗？`
+            : `About ${fmt(volume.bytes)} of a ${fmt(volume.limit)} limit — pasting may fail with “exceeds 10 MB”.\n${detail}\n\nCopy anyway?`
+          if (!window.confirm(message)) return
+        }
+        const ok = await copyRichText(rendered.html, markdown)
+        setCopied(ok ? 'copied' : 'copyFailed')
+        if (ok) {
+          setShowCopyTip(true)
+          setTimeout(() => setShowCopyTip(false), 9000)
+        }
+        setTimeout(() => setCopied(''), 2400)
+      }
+
+      const readFile = (file, mode) => {
+        if (!file) return
+        const reader = new FileReader()
+        reader.onload = () => {
+          const text = String(reader.result || '')
+          if (mode === 'html') {
+            try {
+              commit(vendor.markdown.htmlToMarkdown(text))
+            } catch {
+              commit(text)
+            }
+          } else {
+            commit(text)
+          }
+          setOnboarded(true)
+        }
+        reader.readAsText(file, 'utf-8')
+      }
+
+      /** 从剪贴板读纯文本 —— 把对话里复制的内容一步搬进来。 */
+      const readClipboard = async () => {
+        try {
+          if (!navigator.clipboard?.readText) {
+            flash(currentLang() === 'zh' ? '当前环境不支持读剪贴板' : 'Clipboard read unsupported')
+            return
+          }
+          const text = await navigator.clipboard.readText()
+          if (!text || !text.trim()) {
+            flash(currentLang() === 'zh' ? '剪贴板是空的' : 'Clipboard is empty')
+            return
+          }
+          commit(text)
+          setOnboarded(true)
+          flash(currentLang() === 'zh' ? `已读入 ${text.length} 字` : `Imported ${text.length} chars`)
+        } catch (error) {
+          console.error('[dsh-wechat-typeset] 读剪贴板失败：', error)
+          flash(currentLang() === 'zh' ? '读剪贴板被拒绝' : 'Clipboard read denied')
+        }
+      }
+
+      /** 上传自定义 SVG：交给 vendor 归一化（剥 script、套尺寸），存进 localStorage。 */
+      const addCustomDeco = (file) => {
+        if (!file) return
+        const reader = new FileReader()
+        reader.onload = () => {
+          const raw = String(reader.result || '')
+          try {
+            const custom = vendor.decorations?.custom
+            if (!custom || typeof custom.add !== 'function') throw new Error('no custom api')
+            const name = String(file.name || 'custom.svg').replace(/\.svg$/i, '').slice(0, 24)
+            // 先归一化：剥离 XML 声明/注释/外层 div，套上 width/height（很多下载的 SVG 只有 viewBox）
+            let svg = raw
+            try {
+              const prepared = custom.prepare(raw, [], {})
+              if (prepared && typeof prepared.svg === 'string' && prepared.svg) svg = prepared.svg
+            } catch {
+              /* 归一化失败就按原样继续，交给 validate 报错 */
+            }
+            // 分割线模式：先缩到合适尺寸，再在两侧补横线并居中（原项目 addLines 就是干这个的）
+            if (decoMode === 'divider') {
+              try {
+                const notes = []
+                const sized = custom.fitSize ? custom.fitSize(svg, notes, {}) : svg
+                if (typeof sized === 'string' && sized) svg = sized
+                const lined = custom.addLines ? custom.addLines(svg, notes, {}) : svg
+                if (typeof lined === 'string' && lined) svg = lined
+              } catch (error) {
+                console.error('[dsh-wechat-typeset] 分割线处理失败：', error)
+              }
+            }
+            const problem = typeof custom.validate === 'function' ? custom.validate(svg) : null
+            if (problem) {
+              flash(String(problem))
+              return
+            }
+            const id = custom.add(name, svg, {})
+            // 单块体积提醒：让用户在上传那一刻就知道它有多重
+            const rawBytes = (() => {
+              try {
+                return new Blob([svg]).size
+              } catch {
+                return svg.length
+              }
+            })()
+            if (rawBytes > 32 * 1024) {
+              const mb = (rawBytes / 1024).toFixed(0)
+              const wouldReach = Math.max(1, Math.floor((10 * 1024 * 1024) / rawBytes))
+              flash(
+                currentLang() === 'zh'
+                  ? `这块约 ${mb} KB，全文用 ${wouldReach} 块就会达到 10 MB 上限`
+                  : `This block is ~${mb} KB; ${wouldReach} of them reach the 10 MB limit`,
+              )
+            } else {
+              flash(currentLang() === 'zh' ? `已添加「${name}」` : `Added “${name}”`)
+            }
+            // 分割线一定是块级；行内模式才是跟随文字
+            setCustomDecos(safeCustomList())
+            insertSnippet({ md: inlineMode ? `:deco[${id}]:` : `\n::: deco ${id}\n:::\n`, inline: inlineMode })
+          } catch (error) {
+            console.error('[dsh-wechat-typeset] 自定义 SVG 失败：', error)
+            flash(currentLang() === 'zh' ? '这个 SVG 处理失败' : 'Could not process this SVG')
+          }
+        }
+        reader.readAsText(file, 'utf-8')
+      }
+
+      const removeCustomDeco = (id) => {
+        try {
+          vendor.decorations?.custom?.remove?.(id)
+          setCustomDecos(safeCustomList())
+        } catch (error) {
+          console.error('[dsh-wechat-typeset] 删除自定义装饰失败：', error)
+        }
+      }
+
+      const exportBackup = () => {
+        const payload = {
+          app: 'dsh-wechat-typeset',
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          prefs: { template: look ? look.id : '', size, palette: paletteId, onboarded },
+          doc: { markdown },
+          customDecorations: safeCustomList(),
+        }
+        try {
+          const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+          const url = URL.createObjectURL(blob)
+          const a = document.createElement('a')
+          a.href = url
+          a.download = `wechat-typeset-${new Date().toISOString().slice(0, 10)}.json`
+          document.body.appendChild(a)
+          a.click()
+          a.remove()
+          setTimeout(() => URL.revokeObjectURL(url), 4000)
+        } catch (error) {
+          console.error('[dsh-wechat-typeset] 导出失败：', error)
+        }
+        setMenuOpen(false)
+      }
+
+      const importBackup = (file) => {
+        if (!file) return
+        const reader = new FileReader()
+        reader.onload = () => {
+          try {
+            const data = JSON.parse(String(reader.result || '{}'))
+            const prefs = data.prefs || {}
+            if (typeof data.doc?.markdown === 'string') commit(data.doc.markdown)
+            if (typeof prefs.size === 'number' && prefs.size >= 12 && prefs.size <= 20) setSize(prefs.size)
+            if (typeof prefs.palette === 'string') setPaletteId(prefs.palette)
+            if (typeof prefs.template === 'string' && prefs.template) {
+              const tpl = templateList().find((item) => item.id === prefs.template)
+              if (tpl) setLook(tpl)
+            }
+            if (Array.isArray(data.customDecorations)) {
+              try {
+                vendor.decorations.custom.save(data.customDecorations)
+                setCustomDecos(safeCustomList())
+              } catch {
+                /* 备份里的自定义装饰坏掉不影响正文导入 */
+              }
+            }
+            setOnboarded(true)
+          } catch (error) {
+            console.error('[dsh-wechat-typeset] 导入失败：', error)
+            flash(currentLang() === 'zh' ? '备份文件无法解析' : 'Backup file is not valid JSON')
+          }
+        }
+        reader.readAsText(file, 'utf-8')
+      }
+
+      /** 导出成品 HTML：交给 wechat-publisher 之类的技能直发草稿箱。 */
+      const exportHtml = () => {
+        if (!rendered.html) return
+        try {
+          const doc = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>公众号排版</title></head><body>${rendered.html}</body></html>`
+          const blob = new Blob([doc], { type: 'text/html;charset=utf-8' })
+          const url = URL.createObjectURL(blob)
+          const a = document.createElement('a')
+          a.href = url
+          a.download = `wechat-typeset-${new Date().toISOString().slice(0, 10)}.html`
+          document.body.appendChild(a)
+          a.click()
+          a.remove()
+          setTimeout(() => URL.revokeObjectURL(url), 4000)
+        } catch (error) {
+          console.error('[dsh-wechat-typeset] 导出 HTML 失败：', error)
+        }
+        setMenuOpen(false)
+      }
+
+      const riskDot = volume.ratio >= 0.8 ? 'wt-dot wt-dot-bad' : volume.ratio >= 0.6 ? 'wt-dot wt-dot-warn' : 'wt-dot'
+      const issueCount = rendered.issues.length
+
+      const onboarding = !onboarded && empty
+        ? h(
+            'div',
+            { className: 'wt-onboard' },
+            h('h3', null, t('onboardTitle')),
+            h('p', null, t('onboardTip')),
+            h(
+              'div',
+              { className: 'wt-steps' },
+              [t('onboardStep1'), t('onboardStep2'), t('onboardStep3')].map((line, index) =>
+                h(
+                  'div',
+                  { className: 'wt-step', key: `s${index}` },
+                  h('span', { className: 'wt-step-n' }, String(index + 1)),
+                  h('span', null, line),
+                ),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'wt-onboard-actions' },
+              h('button', { type: 'button', className: 'wt-btn wt-btn-primary', onClick: () => { commit(SAMPLE); setOnboarded(true) } }, t('onboardStart')),
+              h('button', { type: 'button', className: 'wt-btn', onClick: () => setOnboarded(true) }, t('onboardBlank')),
+              h('button', { type: 'button', className: 'wt-btn', style: { border: 'none' }, onClick: () => setOnboarded(true) }, t('onboardDismiss')),
+            ),
+            h('p', { style: { marginBottom: 8 } }, t('onboardPick')),
+            h(
+              'div',
+              { className: 'wt-tpl-list' },
+              templates.map((tpl) =>
+                h(
+                  'button',
+                  { type: 'button', className: 'wt-tpl', key: tpl.id, onClick: () => applyTemplate(tpl.id) },
+                  h('b', null, tpl.name),
+                  h('span', null, tpl.desc || ''),
+                ),
+              ),
+            ),
+          )
+        : null
+
+      const railGroups = [
+        ...ELEMENTS.map((group, gi) => ({
+          key: `e${gi}`,
+          title: group.group,
+          items: group.items.map((item) => ({ label: item.name, item })),
+        })),
+        { key: 'snips', title: t('snippets'), items: SNIPPETS.map((item) => ({ label: item.name, item })) },
+        {
+          key: 'decos',
+          title: t('decos'),
+          items: decorations.map((deco) => ({ label: deco.name, item: { md: `\n::: deco ${deco.id}\n:::\n` } })),
+        },
+      ]
+
+      return h(
+        'div',
+        { className: 'wt-root' },
+        h('style', null, CSS),
+
+        h(
+          'div',
+          { className: 'wt-head' },
+          h(PanelIcon, { size: 18 }),
+          h(
+            'div',
+            null,
+            h('div', { className: 'wt-name' }, t('title')),
+            h('div', { className: 'wt-sub' }, look ? `${t('template')} · ${look.name}` : t('subtitle')),
+          ),
+          h('div', { className: 'wt-spacer' }),
+          h(
+            'label',
+            { className: 'wt-field' },
+            t('template'),
+            h(
+              'select',
+              { className: 'wt-select', value: look ? look.id : '', onChange: (event) => applyTemplate(event.target.value) },
+              h('option', { value: '' }, t('templateDefault')),
+              templates.map((tpl) => h('option', { key: tpl.id, value: tpl.id }, tpl.name)),
+            ),
+          ),
+          h(
+            'label',
+            { className: 'wt-field' },
+            t('size'),
+            h(
+              'select',
+              { className: 'wt-select', value: String(size), onChange: (event) => setSize(Number(event.target.value)) },
+              SIZES.map((value) => h('option', { key: value, value: String(value) }, `${value}px`)),
+            ),
+          ),
+          h(
+            'label',
+            { className: 'wt-field' },
+            t('palette'),
+            h(
+              'select',
+              { className: 'wt-select', value: paletteId, onChange: (event) => setPaletteId(event.target.value) },
+              palettes.map((item) => h('option', { key: item.id, value: item.id }, item.name)),
+            ),
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'wt-btn', onClick: undo, disabled: past.current.length === 0, title: t('undoHint') },
+            '↶',
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'wt-btn', onClick: redo, disabled: future.current.length === 0, title: t('redoHint') },
+            '↷',
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'wt-btn wt-btn-primary', onClick: onCopy, disabled: !rendered.html },
+            copied === 'copied' ? t('copied') : copied === 'copyFailed' ? t('copyFailed') : t('copy'),
+          ),
+          h('button', { type: 'button', className: 'wt-btn', onClick: () => setMenuOpen((v) => !v) }, t('more')),
+          h('button', { type: 'button', className: 'wt-btn', onClick: () => setHelpOpen((v) => !v), title: t('help') }, '?'),
+          h('button', { type: 'button', className: 'wt-btn', onClick: () => closePanel(), title: t('closeHint') }, t('close')),
+        ),
+
+        menuOpen
+          ? h(
+              'div',
+              { className: 'wt-menu' },
+              h('button', { type: 'button', onClick: exportBackup }, t('export')),
+              h('button', { type: 'button', onClick: () => { bakInput.current?.click(); setMenuOpen(false) } }, t('import')),
+              h('button', { type: 'button', onClick: exportHtml, disabled: !rendered.html }, t('exportHtml')),
+              h('button', { type: 'button', onClick: () => { commit(''); setLook(null); setMenuOpen(false) } }, t('reset')),
+            )
+          : null,
+
+        helpOpen
+          ? h(
+              'div',
+              { className: 'wt-help' },
+              h('h4', null, t('helpTitle')),
+              h('ol', null, (DICT[currentLang()].helpTips || []).map((tip, index) => h('li', { key: `tip${index}` }, tip))),
+            )
+          : null,
+
+        h(
+          'div',
+          { className: 'wt-body' },
+          railOpen
+            ? h(
+                'div',
+                { className: 'wt-pane wt-pane-rail' },
+                h(
+                  'div',
+                  { className: 'wt-rail-head' },
+                  h(IconLayers, { size: 14 }),
+                  h('span', { className: 'wt-rail-title' }, t('elementsLib')),
+                ),
+                railGroups.map((group) => {
+                  // 分组默认收起：全部展开太占地方；只有用户主动点开才展开。
+                  // （注意与「元素栏本身」区分：那个默认展开，见 railOpen。）
+                  const open = openGroups[group.title] === true
+                  return h(
+                    'div',
+                    { className: 'wt-group', key: group.key },
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'wt-group-head',
+                        onClick: () => setOpenGroups((prev) => ({ ...prev, [group.title]: !open })),
+                      },
+                      h('span', { className: 'wt-caret' }, open ? '▾' : '▸'),
+                      h('span', null, group.title),
+                      h('span', { className: 'wt-spacer' }),
+                      h('span', { style: { color: 'var(--wt-muted)', fontWeight: 400 } }, String(group.items.length)),
+                    ),
+                    open
+                      ? h(
+                          'div',
+                          { className: 'wt-group-body' },
+                          group.items.map((entry, index) =>
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: group.key === 'decos' ? 'wt-deco' : 'wt-chip',
+                                key: `${group.key}-${index}`,
+                                onClick: () => insertSnippet(entry.item),
+                                title: entry.label,
+                              },
+                              entry.label,
+                            ),
+                          ),
+                        )
+                      : null,
+                  )
+                }),
+                // 自定义装饰：上传 SVG → 自动归一化 → 按模式插入
+                h(
+                  'div',
+                  { className: 'wt-group' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'wt-group-head',
+                      onClick: () => setOpenGroups((prev) => ({ ...prev, [t('customDecos')]: !prev[t('customDecos')] })),
+                    },
+                    h('span', { className: 'wt-caret' }, openGroups[t('customDecos')] ? '▾' : '▸'),
+                    h('span', null, t('customDecos')),
+                    h('span', { className: 'wt-spacer' }),
+                    h('span', { style: { color: 'var(--wt-muted)', fontWeight: 400 } }, String(customDecos.length)),
+                  ),
+                  openGroups[t('customDecos')]
+                    ? h(
+                        'div',
+                        { className: 'wt-group-body', style: { flexDirection: 'column', alignItems: 'stretch' } },
+                        h(
+                          'div',
+                          { style: { display: 'flex', gap: 6, alignItems: 'center' } },
+                          h('button', { type: 'button', className: 'wt-btn', onClick: () => svgInput.current?.click() }, t('uploadSvg')),
+                          h(
+                            'select',
+                            { className: 'wt-select', value: decoMode, onChange: (event) => setDecoMode(event.target.value) },
+                            h('option', { value: 'block' }, t('decoBlock')),
+                            h('option', { value: 'inline' }, t('decoInline')),
+                            h('option', { value: 'divider' }, t('decoDivider')),
+                          ),
+                        ),
+                        h('div', { style: { fontSize: 11, color: 'var(--wt-muted)', lineHeight: 1.6 } }, t('uploadSvgHint')),
+                        customDecos.length
+                          ? h(
+                              'div',
+                              { style: { display: 'flex', flexWrap: 'wrap', gap: 5 } },
+                              customDecos.map((deco) =>
+                                h(
+                                  'span',
+                                  { key: deco.id, className: 'wt-custom-deco' },
+                                  h(
+                                    'button',
+                                    {
+                                      type: 'button',
+                                      className: 'wt-deco',
+                                      title: deco.name,
+                                      onClick: () => insertSnippet({ md: decoMode === 'inline' ? `:deco[${deco.id}]:` : `\n::: deco ${deco.id}\n:::\n` }),
+                                    },
+                                    deco.name,
+                                  ),
+                                  h(
+                                    'button',
+                                    { type: 'button', className: 'wt-deco-del', title: t('remove'), onClick: () => removeCustomDeco(deco.id) },
+                                    '×',
+                                  ),
+                                ),
+                              ),
+                            )
+                          : null,
+                      )
+                    : null,
+                ),
+              )
+            : null,
+          h(
+            'div',
+            { className: 'wt-pane wt-pane-editor' },
+            h(
+              'div',
+              { className: 'wt-pane-head' },
+              h(IconPencil, { size: 14 }),
+              h('span', { className: 'wt-pane-title' }, t('editor')),
+              h('div', { className: 'wt-spacer' }),
+              h('button', { type: 'button', className: 'wt-btn', onClick: () => setRailOpen((v) => !v) }, railOpen ? t('railHide') : t('rail')),
+              h('button', { type: 'button', className: 'wt-btn', onClick: readClipboard, title: t('pasteHint') }, t('pasteClipboard')),
+              h('button', { type: 'button', className: 'wt-btn', onClick: () => mdInput.current?.click() }, t('importMd')),
+              h('button', { type: 'button', className: 'wt-btn', onClick: () => htmlInput.current?.click() }, t('importHtml')),
+              h('button', { type: 'button', className: 'wt-btn', onClick: () => { commit(SAMPLE); setOnboarded(true) } }, t('sample')),
+            ),
+            h('input', { ref: mdInput, type: 'file', accept: '.md,.markdown,.txt,text/markdown,text/plain', className: 'wt-sr', onChange: (event) => readFile(event.target.files?.[0], 'md') }),
+            h('input', { ref: htmlInput, type: 'file', accept: '.html,.htm,text/html', className: 'wt-sr', onChange: (event) => readFile(event.target.files?.[0], 'html') }),
+            h('input', { ref: bakInput, type: 'file', accept: '.json,application/json', className: 'wt-sr', onChange: (event) => importBackup(event.target.files?.[0]) }),
+            h('input', { ref: svgInput, type: 'file', accept: '.svg,image/svg+xml', className: 'wt-sr', onChange: (event) => addCustomDeco(event.target.files?.[0]) }),
+            onboarding,
+            h('textarea', {
+              ref: taRef,
+              className: 'wt-editor',
+              onScroll: () => syncFrom('editor'),
+              style: onboarding ? { display: 'none' } : undefined,
+              value: markdown,
+              placeholder: t('placeholder'),
+              spellCheck: false,
+              onChange: (event) => {
+                commit(event.target.value)
+                setOnboarded(true)
+              },
+            }),
+          ),
+          h(
+            'div',
+            { className: 'wt-pane wt-pane-preview' },
+            h(
+              'div',
+              { className: 'wt-pane-head' },
+              h(IconPhone, { size: 14 }),
+              h('span', { className: 'wt-pane-title' }, t('preview')),
+              h('div', { className: 'wt-spacer' }),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: syncScroll ? 'wt-btn wt-btn-on' : 'wt-btn',
+                  onClick: () => setSyncScroll((v) => !v),
+                  title: syncScroll ? t('syncOn') : t('syncOff'),
+                },
+                syncScroll ? t('syncOn') : t('syncOff'),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'wt-preview-scroll', ref: previewRef, onScroll: () => syncFrom('preview') },
+              rendered.error
+                ? h('div', { className: 'wt-empty' }, rendered.error)
+                : rendered.html
+                  ? h('div', { className: 'wt-paper', dangerouslySetInnerHTML: { __html: rendered.html } })
+                  : h('div', { className: 'wt-empty' }, t('empty')),
+            ),
+          ),
+        ),
+
+        h(
+          'div',
+          { className: 'wt-foot' },
+          notice
+            ? h('span', { className: 'wt-copy-tip' }, notice)
+            : showCopyTip
+              ? h('span', { className: 'wt-copy-tip' }, t('copyTip'))
+              : [
+                  h('span', { className: 'wt-badge', key: 'chars' }, `${chars} ${t('chars')}`),
+                  h(
+                    'span',
+                    {
+                      className: 'wt-badge',
+                      key: 'bytes',
+                      title: volumeDetail(volume, t),
+                    },
+                    h('span', { className: riskDot }),
+                    `${vendor.checker.formatBytes(volume.bytes)} / ${vendor.checker.formatBytes(volume.limit)} · ${Math.round(volume.ratio * 100)}%`,
+                  ),
+                  h(
+                    'span',
+                    { className: 'wt-badge', key: 'issues' },
+                    h('span', { className: issueCount ? 'wt-dot wt-dot-warn' : 'wt-dot' }),
+                    issueCount ? t('issueCount', issueCount) : t('noIssues'),
+                  ),
+                  h(
+                    'span',
+                    { className: 'wt-badge', key: 'ai', title: aiIssues.map((i) => i.label).join(' · ') },
+                    h('span', { className: aiIssues.length ? 'wt-dot wt-dot-warn' : 'wt-dot' }),
+                    aiIssues.length ? t('aiCount', aiIssues.length) : t('aiClean'),
+                  ),
+                  images ? h('span', { className: 'wt-badge', key: 'img' }, h('span', { className: 'wt-dot wt-dot-warn' }), t('imgHint', images)) : null,
+                  h('div', { className: 'wt-spacer', key: 'sp' }),
+                  issueCount
+                    ? h(
+                        'div',
+                        { className: 'wt-issues', key: 'list' },
+                        rendered.issues.slice(0, 2).map((issue, index) =>
+                          h('span', { className: 'wt-issue', key: `i${index}`, title: issue?.msg || '' }, issue?.msg || String(issue)),
+                        ),
+                      )
+                    : aiIssues.length
+                      ? h(
+                          'div',
+                          { className: 'wt-issues', key: 'ai-list' },
+                          aiIssues.slice(0, 2).map((issue, index) =>
+                            h('span', { className: 'wt-issue', key: `a${index}`, title: issue.hint }, `${issue.label} · ${issue.hint}`),
+                          ),
+                        )
+                      : null,
+                  h('span', { className: 'wt-badge', key: 'save' }, saving ? t('saving') : t('saved')),
+                ],
+        ),
+      )
+    }
+
+    /** localStorage 里的自定义装饰（坏数据不影响界面）。 */
+    function safeCustomList() {
+      try {
+        const list = vendor.decorations?.custom?.list?.()
+        return Array.isArray(list) ? list : []
+      } catch {
+        return []
+      }
+    }
+
+    /** ---------------------------------------------------------------
+     * 每条助手消息底部的「导入到公众号排版」按钮。
+     * 插槽把 useChat 递进来了：按 messageId 找到该节点，把 blocks 拼回 Markdown。
+     * --------------------------------------------------------------- */
+    function blocksToMarkdown(blocks) {
+      const out = []
+      const walk = (list) => {
+        if (!Array.isArray(list)) return
+        for (const block of list) {
+          if (!block || typeof block !== 'object') continue
+          if (typeof block.text === 'string' && block.text.trim() && (block.kind === 'text' || block.kind === undefined)) {
+            out.push(block.text.trim())
+            continue
+          }
+          if (Array.isArray(block.blocks)) walk(block.blocks)
+          else if (Array.isArray(block.items)) walk(block.items)
+        }
+      }
+      walk(blocks)
+      return out.join('\n\n').trim()
+    }
+
+    function findAssistantNode(root, messageId) {
+      const seen = new Set()
+      let hit = null
+      const walk = (value, depth) => {
+        if (hit || value === null || typeof value !== 'object' || depth > 7 || seen.has(value)) return
+        seen.add(value)
+        if (Array.isArray(value)) {
+          for (let i = 0; i < Math.min(value.length, 800); i += 1) walk(value[i], depth + 1)
+          return
+        }
+        if (typeof value.messageId === 'string' && value.messageId === messageId) {
+          hit = value
+          return
+        }
+        const keys = Object.keys(value)
+        for (let i = 0; i < Math.min(keys.length, 80); i += 1) walk(value[keys[i]], depth + 1)
+      }
+      walk(root, 0)
+      return hit
+    }
+
+    /** 把正文送进工作台：先落盘，再通过总线通知面板，最后切到面板。 */
+    async function sendDraftToPanel(markdown) {
+      const zh = currentLang() === 'zh'
+      const text = String(markdown || '').trim()
+      if (!text) {
+        if (typeof window.alert === 'function') window.alert(zh ? '这条消息里没有可导入的正文' : 'No importable text in this message')
+        return
+      }
+      let state = null
+      try {
+        const response = await fetch(`${ROUTE}/state`)
+        const body = await response.json()
+        state = body && body.ok ? body.value : null
+      } catch {
+        state = null
+      }
+      const existing = state && state.doc && typeof state.doc.markdown === 'string' ? state.doc.markdown : ''
+      let next = text
+      if (existing.trim() && typeof window.confirm === 'function') {
+        const replace = window.confirm(
+          zh
+            ? `工作台里已有 ${existing.length} 字。\n\n确定 = 替换\n取消 = 追加到末尾`
+            : `The workbench already has ${existing.length} characters.\n\nOK = replace\nCancel = append`,
+        )
+        next = replace ? text : `${existing.trimEnd()}\n\n${text}`
+      }
+      try {
+        await fetch(`${ROUTE}/state`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            version: 1,
+            prefs: (state && state.prefs) || {},
+            doc: { title: '', markdown: next, updatedAt: Date.now() },
+          }),
+        })
+      } catch (error) {
+        console.error('[dsh-wechat-typeset] 写入失败：', error)
+      }
+      bus.emit({ markdown: next })
+      try {
+        if (layoutApi && typeof layoutApi.selectPanel === 'function') layoutApi.selectPanel(PANEL_ID)
+      } catch (error) {
+        console.error('[dsh-wechat-typeset] 打开工作台失败：', error)
+      }
+    }
+
+    function AssistantImportAction(props) {
+      const [done, setDone] = React.useState(false)
+      const chatSnap = typeof props.useChat === 'function' ? props.useChat((state) => state) : null
+      const messageId = props && props.messageId ? String(props.messageId) : ''
+
+      const onClick = async () => {
+        const node = chatSnap && messageId ? findAssistantNode(chatSnap, messageId) : null
+        const markdown = node ? blocksToMarkdown(node.blocks) : ''
+        await sendDraftToPanel(markdown)
+        setDone(true)
+        setTimeout(() => setDone(false), 2200)
+      }
+
+      return React.createElement(
+        'button',
+        {
+          type: 'button',
+          onClick,
+          title: done ? '已送到公众号排版' : '导入到公众号排版',
+          'aria-label': '导入到公众号排版',
+          style: {
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: 24,
+            height: 24,
+            padding: 0,
+            border: 0,
+            background: 'transparent',
+            color: 'inherit',
+            opacity: 0.75,
+            cursor: 'pointer',
+            borderRadius: 6,
+          },
+        },
+        React.createElement(
+          'svg',
+          {
+            width: 16,
+            height: 16,
+            viewBox: '0 0 24 24',
+            fill: 'none',
+            stroke: 'currentColor',
+            strokeWidth: 1.7,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+            'aria-hidden': 'true',
+          },
+          React.createElement('rect', { x: 3.8, y: 2.8, width: 11.4, height: 18.4, rx: 2.4 }),
+          React.createElement('path', { d: 'M6.6 7.4h5.4M6.6 10.6h5.4M6.6 13.8h3' }),
+          React.createElement('path', { d: 'M17.2 9.2l2.3 2.3-4.7 4.7-2.5.4.4-2.5z' }),
+        ),
+      )
+    }
+
+    // ---------------------------------------------------------------- 注册
+    return {
+      name: 'wechat-typeset',
+      inject: ['slots', 'locale', 'layout'],
+
+      apply(ctx) {
+        const report = (stage, error) => {
+          try {
+            fetch(`${ROUTE}/hello`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                version: CLIENT_BUILD,
+                stage,
+                error: error ? String((error && error.message) || error) : null,
+              }),
+            }).catch(() => {})
+          } catch {
+            /* 报到失败不影响插件 */
+          }
+        }
+
+        let failure = null
+        const step = (label, fn) => {
+          try {
+            fn()
+            return true
+          } catch (error) {
+            failure = failure || `${label}: ${(error && error.message) || error}`
+            console.error(`[dsh-wechat-typeset] ${label} 失败：`, error)
+            return false
+          }
+        }
+
+        console.info('[dsh-wechat-typeset] apply', CLIENT_BUILD)
+
+        step('locale', () => {
+          if (ctx.locale && typeof ctx.locale.register === 'function') {
+            ctx.effect(() => ctx.locale.register(NS, DICT))
+          }
+        })
+
+        step('sidebar', () =>
+          ctx.effect(() =>
+            ctx.slots.register(
+              { name: 'sidebar.panellist', id: PANEL_ID, order: 6, label: () => '公众号排版', locale: NS },
+              (owner) => h(PanelIcon, { size: (owner && owner.size) || 16 }),
+            ),
+          ),
+        )
+
+        step('panel', () =>
+          ctx.effect(() => ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS }, Workbench)),
+        )
+
+        step('assistant-actions', () =>
+          ctx.effect(() =>
+            ctx.slots.register(
+              { name: 'conversation.chat.assistant-actions', id: 'wx-typeset', order: 40, locale: NS },
+              AssistantImportAction,
+            ),
+          ),
+        )
+
+        step('layout', () => {
+          layoutApi = ctx.layout || null
+        })
+        if (!layoutApi) console.warn('[dsh-wechat-typeset] 没有 layout 服务，关闭按钮会失效')
+
+        console.info('[dsh-wechat-typeset] registered', failure ? `（有失败：${failure}）` : 'ok')
+        report(failure ? 'apply-partial' : 'apply', failure)
+      },
+    }
+  },
+})

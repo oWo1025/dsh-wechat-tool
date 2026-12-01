@@ -1,0 +1,222 @@
+/**
+ * 公众号排版 —— 宿主半区。
+ *
+ * 职责只有两件（P1）：
+ *   1. 持有偏好与草稿（$DSH_HOME/wechat-typeset/state.json）；
+ *   2. 用 ctx.webServer 注册 /dsh-wechat-typeset/* 路由，给浏览器半区读、存。
+ *
+ * 排版本身全在浏览器半区：它只用字符串处理，不需要宿主参与。
+ * 设计约束：本文件不 import 任何 @deepseek-ai/* 包，只用 Node 内置模块，
+ * 这样宿主不会因为包解析不到而加载失败。
+ */
+
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+/** 插件名（诊断日志里显示）。 */
+export const name = 'dsh-wechat-typeset'
+
+/** 与 package.json 对齐，只用于 /health 自证。 */
+const VERSION = '0.5.0'
+
+const ROUTE_PATH = '/dsh-wechat-typeset'
+const BODY_LIMIT = 4 * 1024 * 1024
+
+/** 取一个可用的日志对象；拿不到就退回 console。 */
+function makeLogger(ctx) {
+  try {
+    const logger = typeof ctx.logger === 'function' ? ctx.logger('dsh-wechat-typeset') : undefined
+    if (logger && typeof logger.info === 'function') return logger
+  } catch {
+    /* 忽略：日志能力不该影响插件 */
+  }
+  return console
+}
+
+/** 状态文件：$DSH_HOME/wechat-typeset/state.json。 */
+function stateFile(ctx) {
+  const configured =
+    ctx && ctx.config && typeof ctx.config.prefsFile === 'string' ? ctx.config.prefsFile.trim() : ''
+  if (configured !== '') return configured
+  const home = process.env.DSH_HOME || join(homedir(), '.dsh')
+  return join(home, 'wechat-typeset', 'state.json')
+}
+
+/** 只保留认识的字段，避免浏览器把任意东西写进来。 */
+function normalizeState(input) {
+  const src = input && typeof input === 'object' ? input : {}
+  const prefs = src.prefs && typeof src.prefs === 'object' ? src.prefs : {}
+  const doc = src.doc && typeof src.doc === 'object' ? src.doc : {}
+  return {
+    version: 1,
+    prefs: {
+      theme: typeof prefs.theme === 'string' ? prefs.theme.slice(0, 40) : 'morandi',
+      palette: typeof prefs.palette === 'string' ? prefs.palette.slice(0, 40) : 'fresh',
+      size: typeof prefs.size === 'number' && prefs.size >= 12 && prefs.size <= 20 ? Math.round(prefs.size) : 15,
+      template: typeof prefs.template === 'string' ? prefs.template.slice(0, 40) : '',
+      onboarded: prefs.onboarded === true,
+    },
+    doc: {
+      title: typeof doc.title === 'string' ? doc.title.slice(0, 200) : '',
+      markdown: typeof doc.markdown === 'string' ? doc.markdown.slice(0, 400_000) : '',
+      updatedAt: typeof doc.updatedAt === 'number' ? doc.updatedAt : 0,
+    },
+  }
+}
+
+/** 写 JSON 响应。 */
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': Buffer.byteLength(body),
+  })
+  res.end(body)
+}
+
+/** 读取请求体，带字节上限。 */
+function readBody(req, limit = BODY_LIMIT) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > limit) {
+        reject(new Error('body-too-large'))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('error', reject)
+  })
+}
+
+/** 原子写：临时文件 + rename。 */
+function writeState(file, state) {
+  mkdirSync(dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.tmp`
+  writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, 'utf8')
+  renameSync(tmp, file)
+}
+
+function readState(file) {
+  try {
+    return normalizeState(JSON.parse(readFileSync(file, 'utf8')))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 插件入口。
+ * @param ctx - Cordis 上下文。
+ * @param rawConfig - cordis.patch.yml 那一行的 config。
+ */
+export function apply(ctx, rawConfig) {
+  const log = makeLogger(ctx)
+  const file = stateFile({ config: rawConfig })
+  let lastClient = null
+
+  async function handleRequest(req, res) {
+    let url
+    try {
+      url = new URL(req.url ?? '/', 'http://localhost')
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'bad-url' })
+      return
+    }
+    const pathname = url.pathname
+
+    if (pathname === `${ROUTE_PATH}/hello` && req.method === 'POST') {
+      try {
+        const text = await readBody(req)
+        const payload = text === '' ? {} : JSON.parse(text)
+        lastClient = {
+          version: String(payload?.version ?? 'unknown').slice(0, 64),
+          stage: String(payload?.stage ?? '').slice(0, 40),
+          error: payload?.error ? String(payload.error).slice(0, 300) : null,
+          at: Date.now(),
+        }
+      } catch {
+        lastClient = { version: 'unknown', stage: '', error: 'bad-payload', at: Date.now() }
+      }
+      log.info?.(
+        `[dsh-wechat-typeset] 浏览器半区报到：${lastClient.version} stage=${lastClient.stage}` +
+          (lastClient.error ? ` error=${lastClient.error}` : ''),
+      )
+      sendJson(res, 200, { ok: true, value: lastClient })
+      return
+    }
+
+    if (pathname === `${ROUTE_PATH}/health` && (req.method === 'GET' || req.method === 'HEAD')) {
+      const state = readState(file)
+      sendJson(res, 200, {
+        ok: true,
+        value: {
+          name,
+          version: VERSION,
+          file,
+          exists: existsSync(file),
+          markdownLength: state ? state.doc.markdown.length : 0,
+          client: lastClient,
+        },
+      })
+      return
+    }
+
+    if (pathname === `${ROUTE_PATH}/state`) {
+      if (req.method === 'GET') {
+        const state = readState(file)
+        sendJson(res, 200, { ok: true, value: state ?? normalizeState(null) })
+        return
+      }
+      if (req.method === 'POST' || req.method === 'PUT') {
+        try {
+          const text = await readBody(req)
+          const next = normalizeState(text === '' ? {} : JSON.parse(text))
+          writeState(file, next)
+          sendJson(res, 200, { ok: true, value: next })
+        } catch (error) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'write-failed',
+            message: error instanceof Error ? error.message : String(error),
+          })
+        }
+        return
+      }
+    }
+
+    sendJson(res, 404, { ok: false, error: 'not-found', path: pathname })
+  }
+
+  // webServer 是可选的：没有它，页面存不了草稿，但排版本身照常可用。
+  ctx.inject(['webServer'], (scoped) => {
+    scoped.effect(
+      () =>
+        scoped.webServer.register({
+          kind: 'prefix',
+          path: ROUTE_PATH,
+          handler: (req, res) =>
+            handleRequest(req, res).catch((error) => {
+              log.warn?.(
+                '[dsh-wechat-typeset] 请求处理失败：',
+                error instanceof Error ? error.message : String(error),
+              )
+              try {
+                sendJson(res, 500, { ok: false, error: 'internal' })
+              } catch {
+                /* 响应可能已经发出 */
+              }
+            }),
+        }),
+      'dsh-wechat-typeset.route',
+    )
+  })
+
+  log.info?.(`[dsh-wechat-typeset] 状态文件：${file}`)
+}
