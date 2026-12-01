@@ -1678,7 +1678,11 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const show = (event) => {
         const rect = event.currentTarget.getBoundingClientRect()
         window.clearTimeout(timer.current)
-        timer.current = window.setTimeout(() => setPos({ x: rect.left + rect.width / 2, y: rect.top }), 120)
+        // 宿主 Tooltip 默认 200ms；出现位置在控件下方
+        timer.current = window.setTimeout(
+          () => setPos({ x: rect.left + rect.width / 2, y: rect.bottom }),
+          200,
+        )
       }
       const hide = () => {
         window.clearTimeout(timer.current)
@@ -1695,14 +1699,14 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                 style: {
                   position: 'fixed',
                   left: pos.x,
-                  top: pos.y - 8,
-                  transform: 'translate(-50%,-100%)',
+                  top: pos.y + 8,
+                  transform: 'translate(-50%,0)',
                   background: 'rgba(28,32,38,.95)',
                   color: '#fff',
-                  fontSize: 11.5,
+                  fontSize: 12,
                   lineHeight: 1.5,
-                  padding: '4px 8px',
-                  borderRadius: 6,
+                  padding: '5px 9px',
+                  borderRadius: 7,
                   whiteSpace: 'nowrap',
                   pointerEvents: 'none',
                   zIndex: 10000,
