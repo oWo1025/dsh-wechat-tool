@@ -251,6 +251,7 @@ window.__ModuleLoader__.load({
         clipHint: '「取消」不改内容；点 × 或空白处则不导入。',
         clipDone: '已从剪贴板导入',
         styleFromDraft: '用当前文稿',
+        styleLearnHint: '点击上传样本文章附件',
         styleLinkHint: '粘贴公众号文章链接（mp.weixin.qq.com）',
         styleLinkRead: '读取',
         styleSentences: '句',
@@ -351,6 +352,7 @@ window.__ModuleLoader__.load({
         clipHint: 'Cancel keeps the draft; × or the backdrop cancels the import.',
         clipDone: 'Imported from clipboard',
         styleFromDraft: 'Use current draft',
+        styleLearnHint: 'Upload sample articles',
         styleLinkHint: 'Paste a WeChat article link (mp.weixin.qq.com)',
         styleLinkRead: 'Fetch',
         styleSentences: 'sentences',
@@ -810,8 +812,11 @@ color:var(--wt-ink);font-size:11.5px;cursor:pointer}
 .wt-style-del{flex:none;border:0;background:transparent;color:var(--wt-muted);cursor:pointer;font-size:13px;line-height:1;padding:2px 4px;border-radius:4px}
 .wt-style-del:hover{color:var(--dsw-alias-state-error,#f04438)}
 .wt-style-empty{font-size:12px;color:var(--wt-muted);padding:8px 0}
-.wt-style-actions{display:flex;gap:8px;margin-bottom:8px}
-.wt-btn-eq{flex:1;justify-content:center;text-align:center}
+.wt-style-actions{display:flex;flex-direction:column;align-items:stretch;gap:8px;margin-bottom:10px}
+.wt-style-row{display:flex;align-items:center;gap:8px;width:100%}
+.wt-style-row .wt-btn{flex:none;height:28px}
+.wt-style-row .wt-input{flex:1;min-width:0}
+.wt-style-tip{font-size:11.5px;color:var(--wt-muted);line-height:1.5}
 .wt-style-rename{height:24px;font-size:12.5px;padding:0 6px;max-width:180px}
 .wt-modal-backdrop{position:fixed;inset:0;z-index:9997;background:rgba(15,17,20,.32);display:grid;place-items:center}
 .wt-modal{width:min(680px,86vw);max-height:78vh;display:flex;flex-direction:column;background:var(--wt-surface);
@@ -1674,22 +1679,31 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               h(
                 'div',
                 { className: 'wt-style-actions' },
-                h('button', { type: 'button', className: 'wt-btn wt-btn-eq', onClick: () => styleInput.current?.click() }, t('styleLearn')),
-                h('button', { type: 'button', className: 'wt-btn wt-btn-eq', onClick: learnFromDraft }, t('styleFromDraft')),
-                h('button', { type: 'button', className: 'wt-btn wt-btn-eq', onClick: fetchFromLink }, t('styleLinkRead')),
-              ),
-              h(
-                'div',
-                { className: 'wt-style-link' },
-                h('input', {
-                  className: 'wt-input',
-                  value: linkUrl,
-                  placeholder: t('styleLinkHint'),
-                  onChange: (event) => setLinkUrl(event.target.value),
-                  onKeyDown: (event) => {
-                    if (event.key === 'Enter') fetchFromLink()
-                  },
-                }),
+                h(
+                  'div',
+                  { className: 'wt-style-row' },
+                  h('button', { type: 'button', className: 'wt-btn', onClick: learnFromDraft }, t('styleFromDraft')),
+                ),
+                h(
+                  'div',
+                  { className: 'wt-style-row' },
+                  h('button', { type: 'button', className: 'wt-btn', onClick: () => styleInput.current?.click() }, t('styleLearn')),
+                  h('span', { className: 'wt-style-tip' }, t('styleLearnHint')),
+                ),
+                h(
+                  'div',
+                  { className: 'wt-style-row' },
+                  h('button', { type: 'button', className: 'wt-btn', onClick: fetchFromLink }, t('styleLinkRead')),
+                  h('input', {
+                    className: 'wt-input',
+                    value: linkUrl,
+                    placeholder: t('styleLinkHint'),
+                    onChange: (event) => setLinkUrl(event.target.value),
+                    onKeyDown: (event) => {
+                      if (event.key === 'Enter') fetchFromLink()
+                    },
+                  }),
+                ),
               ),
               h('div', { className: 'wt-style-hint' }, t('styleHint')),
               h('input', {
