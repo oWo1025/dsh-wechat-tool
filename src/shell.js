@@ -121,6 +121,7 @@ window.__ModuleLoader__.load({
           { name: '淡底高亮', md: ':bg[@2:{{sel}}]:', inline: true },
           { name: '彩色下划线', md: ':ul[@3:{{sel}}]:', inline: true },
           { name: '胶囊标签', md: ':tag[@4:{{sel}}]:', inline: true },
+        { name: '渐变高亮', md: ':grad[@4:{{sel}}]:', inline: true },
           { name: '标签值对', ph: '标签', md: ':kv[@1:{{sel}}|值]:', inline: true },
           { name: '放大一号', md: ':big[{{sel}}]:', inline: true },
           { name: '缩小一号', md: ':small[{{sel}}]:', inline: true },
@@ -152,7 +153,8 @@ window.__ModuleLoader__.load({
       {
         group: '结构',
         items: [
-          { name: '细线分割', md: '\n---\n' },
+          { name: '巨型序号', md: '\n::: num 01\n:::\n' },
+        { name: '细线分割', md: '\n---\n' },
           { name: '粗线分割', md: '\n::: divider bold\n:::\n' },
           { name: '短横分割', md: '\n::: divider short\n:::\n' },
           { name: '提示框', md: '\n::: tip\n这里放补充说明或 Tips。\n:::\n' },

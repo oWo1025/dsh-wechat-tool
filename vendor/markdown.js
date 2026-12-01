@@ -17,7 +17,7 @@
   //   color 彩色文字 / bg 淡色底纹 / ul 彩色下划线 / tag 圆角标签
   //   kv 标签·值对（写成 :kv[标签|值]:）
   //   big 放大 / small 缩小 / sup 上标 / sub 下标
-  var COLOR_MARKS = { color: 1, bg: 1, ul: 1, tag: 1 };
+  var COLOR_MARKS = { color: 1, bg: 1, ul: 1, tag: 1, grad: 1 };
   var SIZE_MARKS = { big: 1, small: 1, sup: 1, sub: 1 };
   var PLAIN_MARKS = { kv: 1 };
 
@@ -255,6 +255,14 @@
           });
         } else if (decl.indexOf('divider') === 0) {
           blocks.push({ line: _ln, type: 'divider', style: decl.split(/\s+/)[1] || 'line' });
+        } else if (decl.indexOf('num') === 0) {
+          // ::: num 01            —— 巨型序号（92px 斜体，仿爆款排版）
+          // ::: num 01 ONE DESK   —— 数字后接一段说明会渲染成旁边的小标签
+          var numRest = decl.slice(3).trim();
+          var numSp = numRest.indexOf(' ');
+          var numVal = numSp > -1 ? numRest.slice(0, numSp) : numRest;
+          var numLabel = numSp > -1 ? numRest.slice(numSp + 1).trim() : '';
+          blocks.push({ line: _ln, type: 'num', value: numVal || '01', label: numLabel });
         } else if (['tip', 'warn', 'danger', 'note', 'card', 'center'].indexOf(decl) > -1) {
           blocks.push({ line: _ln, type: 'box', kind: decl, blocks: parse(body.join('\n')) });
         } else {

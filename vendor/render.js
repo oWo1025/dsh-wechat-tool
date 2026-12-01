@@ -145,12 +145,20 @@
           if (dfn) out += '<span style="' + th.decoInline + '">' + dfn(th.colors.main, th.colors.line) + '</span>';
           break;
         }
-        // 行内美化：彩色文字 / 底纹 / 下划线 / 标签
+        // 行内美化：彩色文字 / 底纹 / 下划线 / 标签 / 渐变高亮
         case 'icss': {
           var ihex = colorSpec(t.color, th) || th.colors.main;
-          out += '<span style="' + WeThemes.inlineStyle(t.kind, ihex) + '">' + renderInline(t.c, th) + '</span>';
+          if (t.kind === 'grad') {
+            // 仿爆款的暖色荧光笔：linear-gradient(100deg, 主色 35%, 主色 18%)
+            var gbg = 'linear-gradient(100deg,' + rgbaOf(ihex, 0.45) + ',' + rgbaOf(ihex, 0.18) + ')';
+            out += '<span style="background:' + gbg + ';padding:1px 4px;border-radius:3px;color:#3f3f46;">' +
+              renderInline(t.c, th) + '</span>';
+          } else {
+            out += '<span style="' + WeThemes.inlineStyle(t.kind, ihex) + '">' + renderInline(t.c, th) + '</span>';
+          }
           break;
         }
+
         // 标签·值对：左淡右实，拼成一个整块
         case 'kv': {
           var khex = colorSpec(t.color, th) || th.colors.main;
@@ -238,6 +246,18 @@
     return out;
   }
 
+  // #rrggbb → rgba()：渐变高亮需要半透明色
+  function rgbaOf(hex, alpha) {
+    var h = String(hex || '').replace('#', '');
+    if (h.length === 3) h = h.charAt(0) + h.charAt(0) + h.charAt(1) + h.charAt(1) + h.charAt(2) + h.charAt(2);
+    if (h.length !== 6) return hex;
+    var r = parseInt(h.slice(0, 2), 16);
+    var g = parseInt(h.slice(2, 4), 16);
+    var b = parseInt(h.slice(4, 6), 16);
+    if (isNaN(r) || isNaN(g) || isNaN(b)) return hex;
+    return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')';
+  }
+
   function renderBlock(b, th, ctx) {
     ctx = ctx || {};
     var pStyle = ctx.inBox ? (ctx.last ? 'margin:0;' : 'margin:0 0 10px;') + baseOf(th.p) : th.p;
@@ -256,6 +276,21 @@
       case 'p':
         curFs = fsOf(th.p);
         return '<p style="' + pStyle + (boxColor || '') + '">' + renderInline(b.inline, th) + '</p>';
+      // 巨型序号：92px 斜体 + 负字距，右侧可挂一行小标签（仿爆款排版）
+      case 'num': {
+        var numColor = (th.palette && th.palette[3]) || th.colors.line || th.colors.sub;
+        var numStyle = 'display:block;margin:56px 0 30px;';
+        var lineStyle = 'margin:0 0 0 -3px;line-height:0.82;height:70px;white-space:nowrap;overflow:hidden;text-align:left;';
+        var bigStyle = 'font-size:92px;line-height:0.82;font-weight:900;font-style:italic;letter-spacing:-3px;' +
+          'color:' + numColor + ';font-family:Helvetica,Arial,sans-serif;';
+        var labelStyle = 'margin-left:12px;font-size:11px;font-weight:800;letter-spacing:1.5px;' +
+          'vertical-align:26px;color:' + th.colors.sub + ';';
+        return '<section style="' + numStyle + '"><p style="' + lineStyle + '"><span style="' + bigStyle + '">' +
+          esc(String(b.value || '01')) + '</span>' +
+          (b.label ? '<span style="' + labelStyle + '">' + esc(String(b.label)) + '</span>' : '') +
+          '</p></section>';
+      }
+
 
       case 'quote': {
         var inner = '';

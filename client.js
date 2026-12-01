@@ -372,7 +372,7 @@ window.__ModuleLoader__.load({
   //   color 彩色文字 / bg 淡色底纹 / ul 彩色下划线 / tag 圆角标签
   //   kv 标签·值对（写成 :kv[标签|值]:）
   //   big 放大 / small 缩小 / sup 上标 / sub 下标
-  var COLOR_MARKS = { color: 1, bg: 1, ul: 1, tag: 1 };
+  var COLOR_MARKS = { color: 1, bg: 1, ul: 1, tag: 1, grad: 1 };
   var SIZE_MARKS = { big: 1, small: 1, sup: 1, sub: 1 };
   var PLAIN_MARKS = { kv: 1 };
 
@@ -610,6 +610,14 @@ window.__ModuleLoader__.load({
           });
         } else if (decl.indexOf('divider') === 0) {
           blocks.push({ line: _ln, type: 'divider', style: decl.split(/\s+/)[1] || 'line' });
+        } else if (decl.indexOf('num') === 0) {
+          // ::: num 01            —— 巨型序号（92px 斜体，仿爆款排版）
+          // ::: num 01 ONE DESK   —— 数字后接一段说明会渲染成旁边的小标签
+          var numRest = decl.slice(3).trim();
+          var numSp = numRest.indexOf(' ');
+          var numVal = numSp > -1 ? numRest.slice(0, numSp) : numRest;
+          var numLabel = numSp > -1 ? numRest.slice(numSp + 1).trim() : '';
+          blocks.push({ line: _ln, type: 'num', value: numVal || '01', label: numLabel });
         } else if (['tip', 'warn', 'danger', 'note', 'card', 'center'].indexOf(decl) > -1) {
           blocks.push({ line: _ln, type: 'box', kind: decl, blocks: parse(body.join('\n')) });
         } else {
@@ -1445,12 +1453,20 @@ window.__ModuleLoader__.load({
           if (dfn) out += '<span style="' + th.decoInline + '">' + dfn(th.colors.main, th.colors.line) + '</span>';
           break;
         }
-        // 行内美化：彩色文字 / 底纹 / 下划线 / 标签
+        // 行内美化：彩色文字 / 底纹 / 下划线 / 标签 / 渐变高亮
         case 'icss': {
           var ihex = colorSpec(t.color, th) || th.colors.main;
-          out += '<span style="' + WeThemes.inlineStyle(t.kind, ihex) + '">' + renderInline(t.c, th) + '</span>';
+          if (t.kind === 'grad') {
+            // 仿爆款的暖色荧光笔：linear-gradient(100deg, 主色 35%, 主色 18%)
+            var gbg = 'linear-gradient(100deg,' + rgbaOf(ihex, 0.45) + ',' + rgbaOf(ihex, 0.18) + ')';
+            out += '<span style="background:' + gbg + ';padding:1px 4px;border-radius:3px;color:#3f3f46;">' +
+              renderInline(t.c, th) + '</span>';
+          } else {
+            out += '<span style="' + WeThemes.inlineStyle(t.kind, ihex) + '">' + renderInline(t.c, th) + '</span>';
+          }
           break;
         }
+
         // 标签·值对：左淡右实，拼成一个整块
         case 'kv': {
           var khex = colorSpec(t.color, th) || th.colors.main;
@@ -1538,6 +1554,18 @@ window.__ModuleLoader__.load({
     return out;
   }
 
+  // #rrggbb → rgba()：渐变高亮需要半透明色
+  function rgbaOf(hex, alpha) {
+    var h = String(hex || '').replace('#', '');
+    if (h.length === 3) h = h.charAt(0) + h.charAt(0) + h.charAt(1) + h.charAt(1) + h.charAt(2) + h.charAt(2);
+    if (h.length !== 6) return hex;
+    var r = parseInt(h.slice(0, 2), 16);
+    var g = parseInt(h.slice(2, 4), 16);
+    var b = parseInt(h.slice(4, 6), 16);
+    if (isNaN(r) || isNaN(g) || isNaN(b)) return hex;
+    return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')';
+  }
+
   function renderBlock(b, th, ctx) {
     ctx = ctx || {};
     var pStyle = ctx.inBox ? (ctx.last ? 'margin:0;' : 'margin:0 0 10px;') + baseOf(th.p) : th.p;
@@ -1556,6 +1584,21 @@ window.__ModuleLoader__.load({
       case 'p':
         curFs = fsOf(th.p);
         return '<p style="' + pStyle + (boxColor || '') + '">' + renderInline(b.inline, th) + '</p>';
+      // 巨型序号：92px 斜体 + 负字距，右侧可挂一行小标签（仿爆款排版）
+      case 'num': {
+        var numColor = (th.palette && th.palette[3]) || th.colors.line || th.colors.sub;
+        var numStyle = 'display:block;margin:56px 0 30px;';
+        var lineStyle = 'margin:0 0 0 -3px;line-height:0.82;height:70px;white-space:nowrap;overflow:hidden;text-align:left;';
+        var bigStyle = 'font-size:92px;line-height:0.82;font-weight:900;font-style:italic;letter-spacing:-3px;' +
+          'color:' + numColor + ';font-family:Helvetica,Arial,sans-serif;';
+        var labelStyle = 'margin-left:12px;font-size:11px;font-weight:800;letter-spacing:1.5px;' +
+          'vertical-align:26px;color:' + th.colors.sub + ';';
+        return '<section style="' + numStyle + '"><p style="' + lineStyle + '"><span style="' + bigStyle + '">' +
+          esc(String(b.value || '01')) + '</span>' +
+          (b.label ? '<span style="' + labelStyle + '">' + esc(String(b.label)) + '</span>' : '') +
+          '</p></section>';
+      }
+
 
       case 'quote': {
         var inner = '';
@@ -2786,6 +2829,7 @@ function buildStylePrompt(profile, target) {
           { name: '淡底高亮', md: ':bg[@2:{{sel}}]:', inline: true },
           { name: '彩色下划线', md: ':ul[@3:{{sel}}]:', inline: true },
           { name: '胶囊标签', md: ':tag[@4:{{sel}}]:', inline: true },
+        { name: '渐变高亮', md: ':grad[@4:{{sel}}]:', inline: true },
           { name: '标签值对', ph: '标签', md: ':kv[@1:{{sel}}|值]:', inline: true },
           { name: '放大一号', md: ':big[{{sel}}]:', inline: true },
           { name: '缩小一号', md: ':small[{{sel}}]:', inline: true },
@@ -2817,7 +2861,8 @@ function buildStylePrompt(profile, target) {
       {
         group: '结构',
         items: [
-          { name: '细线分割', md: '\n---\n' },
+          { name: '巨型序号', md: '\n::: num 01\n:::\n' },
+        { name: '细线分割', md: '\n---\n' },
           { name: '粗线分割', md: '\n::: divider bold\n:::\n' },
           { name: '短横分割', md: '\n::: divider short\n:::\n' },
           { name: '提示框', md: '\n::: tip\n这里放补充说明或 Tips。\n:::\n' },
