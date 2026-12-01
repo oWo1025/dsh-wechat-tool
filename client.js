@@ -3482,7 +3482,7 @@ color:var(--wt-ink);font-size:11.5px;cursor:pointer}
 .wt-style-del{flex:none;border:0;background:transparent;color:var(--wt-muted);cursor:pointer;font-size:13px;line-height:1;padding:2px 4px;border-radius:4px}
 .wt-style-del:hover{color:var(--dsw-alias-state-error,#f04438)}
 .wt-style-empty{font-size:12px;color:var(--wt-muted);padding:8px 0}
-.wt-style-actions{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin-bottom:8px}
+.wt-style-actions{display:flex;flex-direction:column;align-items:stretch;gap:2px;margin-bottom:8px}
 .wt-style-row{display:flex;align-items:center;gap:8px;width:100%;min-height:28px}
 .wt-style-row .wt-btn{flex:none;height:28px}
 .wt-style-row .wt-input{flex:1;min-width:0}
@@ -5227,30 +5227,84 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           }
         })
 
+        // 冷启动时宿主的插槽可能还没声明，直接 register 会抛错且不再重试。
+        // slots.inject(name, cb) 会等该插槽就绪后再执行 cb —— dsh-context 也是这么写的。
+        const registerInto = (name, options, component) => {
+          const register = () => {
+            try {
+              return ctx.slots.register(options, component)
+            } catch (error) {
+              console.error(`[dsh-wechat-typeset] 注册 ${name} 失败：`, error)
+              return () => {}
+            }
+          }
+          return ctx.effect(() => {
+            // inject 会等插槽就绪再执行；宿主没有这个 API 时退回直接注册
+            if (typeof ctx.slots.inject === 'function') {
+              try {
+                return ctx.slots.inject(name, register)
+              } catch {
+                return register()
+              }
+            }
+            return register()
+          })
+        }
+
         step('sidebar', () =>
-          ctx.effect(() =>
-            ctx.slots.register(
-              { name: 'sidebar.panellist', id: PANEL_ID, order: 6, label: () => '公众号排版', locale: NS },
-              (owner) => h(PanelIcon, { size: (owner && owner.size) || 16 }),
-            ),
+          registerInto(
+            'sidebar.panellist',
+            { name: 'sidebar.panellist', id: PANEL_ID, order: 6, label: () => '公众号排版', locale: NS },
+            (owner) => h(PanelIcon, { size: (owner && owner.size) || 16 }),
           ),
         )
 
         step('panel', () =>
-          ctx.effect(() => ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS }, Workbench)),
+          registerInto('main', { name: 'main', key: PANEL_ID, locale: NS }, Workbench),
         )
 
         step('assistant-actions', () =>
-          ctx.effect(() =>
-            ctx.slots.register(
-              { name: 'conversation.chat.assistant-actions', id: 'wx-typeset', order: 40, locale: NS },
-              AssistantImportAction,
-            ),
+          registerInto(
+            'conversation.chat.assistant-actions',
+            { name: 'conversation.chat.assistant-actions', id: 'wx-typeset', order: 40, locale: NS },
+            AssistantImportAction,
           ),
         )
 
         step('layout', () => {
           layoutApi = ctx.layout || null
+        })
+
+        // 看门狗：冷启动时插槽可能晚于 apply 就绪，检查行是否真的挂上，没挂上就补注册。
+        step('watchdog', () => {
+          const hasEntry = (slotName, id) => {
+            try {
+              const list = ctx.slots.entries(slotName)
+              if (!Array.isArray(list)) return true
+              return list.some((entry) => {
+                const options = (entry && entry.options) || entry
+                return options && (options.id === id || options.key === id)
+              })
+            } catch {
+              return true
+            }
+          }
+          const check = (attempt) => {
+            const ok = hasEntry('sidebar.panellist', PANEL_ID)
+            if (!ok) {
+              console.warn(`[dsh-wechat-typeset] 侧边栏行未挂上，第 ${attempt} 次补注册`)
+              try {
+                ctx.slots.register(
+                  { name: 'sidebar.panellist', id: PANEL_ID, order: 6, label: () => '公众号排版', locale: NS },
+                  (owner) => h(PanelIcon, { size: (owner && owner.size) || 16 }),
+                )
+              } catch (error) {
+                console.error('[dsh-wechat-typeset] 补注册失败：', error)
+              }
+            }
+            if (attempt < 3) setTimeout(() => check(attempt + 1), 1500)
+          }
+          setTimeout(() => check(1), 800)
         })
         if (!layoutApi) console.warn('[dsh-wechat-typeset] 没有 layout 服务，关闭按钮会失效')
 

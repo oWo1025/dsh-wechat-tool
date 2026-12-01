@@ -117,7 +117,12 @@ const ctx = {
     const dispose = fn()
     return typeof dispose === 'function' ? dispose : () => {}
   },
-  slots: { register: (options, component) => (registrations.push({ options, component }), () => {}) },
+  slots: {
+    register: (options, component) => (registrations.push({ options, component }), () => {}),
+    // 与宿主一致：插槽就绪后立刻执行回调
+    inject: (_name, callback) => callback(),
+    entries: (name) => registrations.filter((item) => item.options.name === name),
+  },
   locale: { register: (ns, dict) => (locales.push({ ns, dict }), () => {}) },
 }
 
