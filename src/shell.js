@@ -237,6 +237,13 @@ window.__ModuleLoader__.load({
         emptyTitle: '左边写，右边看',
         elementsLib: '元素库',
         locate: '定位',
+        draft: '文稿',
+        draftWord: '文稿',
+        draftNew: '新建文稿',
+        draftManage: '管理文稿',
+        draftManageHint: '双击名称改名；点名称切过去编辑；× 删除（删除后不可恢复）。',
+        draftRenameHint: '双击改名',
+        draftDeleteConfirm: (name) => `删除「${name}」？文稿内容会一起删掉，不可恢复。`,
         removeConfirm: '删除这个自定义装饰？已插入的正文不受影响。',
         style: '文风',
         styleTitle: '文风指纹',
@@ -353,6 +360,13 @@ window.__ModuleLoader__.load({
         emptyTitle: 'Write left, preview right',
         elementsLib: 'Elements',
         locate: 'Locate',
+        draft: 'Draft',
+        draftWord: 'Draft',
+        draftNew: 'New draft',
+        draftManage: 'Manage drafts',
+        draftManageHint: 'Double-click a name to rename; click to switch; × deletes it for good.',
+        draftRenameHint: 'Double-click to rename',
+        draftDeleteConfirm: (name) => `Delete “${name}”? Its content goes with it.`,
         removeConfirm: 'Remove this decoration? Text already inserted is unaffected.',
         style: 'Voice',
         styleTitle: 'Voice fingerprint',
@@ -702,6 +716,44 @@ window.__ModuleLoader__.load({
       return null
     }
 
+    /** 多文稿：存 localStorage，结构 { activeId, items: [{id,name,markdown,updatedAt}] }。 */
+    const DRAFTS_KEY = 'dsh-wechat-typeset.drafts.v1'
+
+    function loadDrafts() {
+      try {
+        const raw = window.localStorage ? window.localStorage.getItem(DRAFTS_KEY) : null
+        const data = raw ? JSON.parse(raw) : null
+        if (data && Array.isArray(data.items)) {
+          const items = data.items
+            .filter((item) => item && typeof item.id === 'string')
+            .slice(0, 40)
+            .map((item) => ({
+              id: item.id,
+              name: String(item.name || '文稿').slice(0, 40),
+              markdown: typeof item.markdown === 'string' ? item.markdown.slice(0, 400000) : '',
+              updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : Date.now(),
+            }))
+          const activeId = items.some((item) => item.id === data.activeId) ? data.activeId : items[0] && items[0].id
+          return { activeId: activeId || '', items }
+        }
+      } catch {
+        /* 坏数据当空处理 */
+      }
+      return { activeId: '', items: [] }
+    }
+
+    function saveDrafts(data) {
+      try {
+        if (window.localStorage) window.localStorage.setItem(DRAFTS_KEY, JSON.stringify(data))
+      } catch {
+        /* 写不下不影响编辑 */
+      }
+    }
+
+    function newDraftId() {
+      return `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+    }
+
     /** 自定义配色：存 localStorage，最多 6 个颜色。 */
     const PALETTE_KEY = 'dsh-wechat-typeset.palette.v1'
     const PALETTE_DEFAULT = ['#f4917f', '#e8c86a', '#86c48f', '#7fb2dd']
@@ -918,6 +970,16 @@ border:1px solid var(--wt-line);border-radius:12px;box-shadow:var(--wt-elev-prom
 .wt-ai-locate{flex:none;height:22px;padding:0 8px;border-radius:6px;border:1px solid var(--wt-line);background:transparent;
 color:var(--wt-ink);font-size:11.5px;cursor:pointer}
 .wt-ai-locate:hover{border-color:var(--wt-accent);color:var(--wt-accent)}
+.wt-drafts-pop{position:absolute;right:12px;top:48px;z-index:8;width:min(380px,calc(100% - 24px));
+background:var(--wt-surface);border:1px solid var(--wt-line);border-radius:12px;
+box-shadow:var(--wt-elev-prominent),inset 0 0 0 .5px var(--wt-border);padding:12px 14px}
+.wt-draft-row{display:flex;align-items:center;gap:8px;padding:2px 0}
+.wt-draft-row .wt-input{flex:1;min-width:0;height:26px}
+.wt-draft-name{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:7px;
+border:1px solid transparent;background:transparent;color:var(--wt-ink);font:inherit;font-size:12.5px;cursor:pointer;text-align:left}
+.wt-draft-name:hover{background:var(--wt-hover)}
+.wt-draft-name.is-on{background:color-mix(in srgb,var(--wt-accent) 12%,transparent);color:var(--wt-accent);font-weight:600}
+.wt-draft-meta{flex:none;font-size:11px;color:var(--wt-caption);font-weight:400}
 .wt-palette-pop{position:absolute;right:12px;top:48px;z-index:8;width:min(360px,calc(100% - 24px));
 background:var(--wt-surface);border:1px solid var(--wt-line);border-radius:12px;
 box-shadow:var(--wt-elev-prominent),inset 0 0 0 .5px var(--wt-border);padding:12px 14px}
@@ -926,6 +988,7 @@ box-shadow:var(--wt-elev-prominent),inset 0 0 0 .5px var(--wt-border);padding:12
 .wt-palette-hint{font-size:11.5px;color:var(--wt-muted);line-height:1.65;margin-bottom:10px}
 .wt-palette-list{display:flex;flex-direction:column;gap:6px}
 .wt-palette-slot{display:flex;align-items:center;gap:8px}
+.wt-palette-idx{flex:none;width:22px;font-size:11px;font-weight:600;color:var(--wt-muted);font-variant-numeric:tabular-nums}
 .wt-color{width:30px;height:26px;padding:0;border:1px solid var(--wt-line);border-radius:7px;background:transparent;cursor:pointer}
 .wt-color::-webkit-color-swatch-wrapper{padding:2px}
 .wt-color::-webkit-color-swatch{border:0;border-radius:5px}
@@ -1084,7 +1147,11 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [size, setSize] = useState(15)
       const [paletteId, setPaletteId] = useState('fresh')
       const [customPalette, setCustomPalette] = useState(() => loadCustomPalette())
-      const [paletteOpen, setPaletteOpen] = useState(false)
+      const [drafts, setDrafts] = useState(() => loadDrafts())
+      const draftsRef = useRef(drafts)
+      draftsRef.current = drafts
+      const [editingDraft, setEditingDraft] = useState('')
+      const paletteOpen = pop === 'palette'
       const [copied, setCopied] = useState('')
       const [loaded, setLoaded] = useState(false)
       const [saving, setSaving] = useState(false)
@@ -1132,6 +1199,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       // 收到「来自对话」的稿子时，面板不要立刻回写，避免覆盖按钮刚写入的内容
       const skipSaveUntil = useRef(0)
 
+      const activeDraft = drafts.items.find((item) => item.id === drafts.activeId) || drafts.items[0] || null
       const templates = useMemo(() => templateList(), [])
       const palettes = useMemo(() => paletteList(customPalette), [customPalette])
       const decorations = useMemo(() => decorationList(), [])
@@ -1221,6 +1289,15 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           bus.on((payload) => {
             if (payload && typeof payload.markdown === 'string') {
               skipSaveUntil.current = Date.now() + 2000
+              if (payload.draftId) {
+                const data = loadDrafts()
+                const items = data.items.map((item) =>
+                  item.id === payload.draftId ? { ...item, markdown: payload.markdown, updatedAt: Date.now() } : item,
+                )
+                const next = { activeId: payload.draftId, items }
+                setDrafts(next)
+                saveDrafts(next)
+              }
               setMarkdown(payload.markdown)
               setOnboarded(true)
             }
@@ -1249,6 +1326,17 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               }
             }
             setOnboarded(prefs.onboarded === true || (!prefs.template && !!tpl))
+            // 第一次用：把当前正文（或模板示例）落成第 1 篇文稿
+            const data = loadDrafts()
+            if (!data.items.length) {
+              const seed = typeof state.doc?.markdown === 'string' && state.doc.markdown.trim() ? state.doc.markdown : ''
+              const draft = { id: newDraftId(), name: `${t('draftWord')} 1`, markdown: seed, updatedAt: Date.now() }
+              const next = { activeId: draft.id, items: [draft] }
+              saveDrafts(next)
+              setDrafts(next)
+            } else {
+              setDrafts(data)
+            }
           }
           setLoaded(true)
         })
@@ -1266,6 +1354,13 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           prefs: { template: look ? look.id : '', size, palette: paletteId, onboarded },
           doc: { title: '', markdown, updatedAt: Date.now() },
         })
+        const data = draftsRef.current
+        if (data.activeId) {
+          const items = data.items.map((item) => (item.id === data.activeId ? { ...item, markdown, updatedAt: Date.now() } : item))
+          const next = { ...data, items }
+          setDrafts(next)
+          saveDrafts(next)
+        }
         const id = setTimeout(() => setSaving(false), 900)
         return () => clearTimeout(id)
       }, [markdown, look, size, paletteId, onboarded, loaded])
@@ -1432,6 +1527,55 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           flash(currentLang() === 'zh' ? '改写指令已复制，粘到对话里让 Agent 改' : 'Prompt copied — paste it into the chat')
         } catch {
           flash(currentLang() === 'zh' ? '复制失败，请手动选中文稿' : 'Copy failed')
+        }
+      }
+
+      /** 把当前正文写回当前文稿，然后切换。 */
+      const switchDraft = (id) => {
+        const data = draftsRef.current
+        if (id === data.activeId) return
+        const items = data.items.map((item) => (item.id === data.activeId ? { ...item, markdown, updatedAt: Date.now() } : item))
+        const target = items.find((item) => item.id === id)
+        if (!target) return
+        const next = { activeId: id, items }
+        setDrafts(next)
+        saveDrafts(next)
+        setMarkdown(target.markdown)
+        setOnboarded(true)
+      }
+
+      /** 新建一篇空文稿（默认「文稿 N」）。 */
+      const createDraft = () => {
+        const data = draftsRef.current
+        const items = data.items.map((item) => (item.id === data.activeId ? { ...item, markdown, updatedAt: Date.now() } : item))
+        const index = items.length + 1
+        const draft = { id: newDraftId(), name: `${t('draftWord')} ${index}`, markdown: '', updatedAt: Date.now() }
+        const next = { activeId: draft.id, items: [...items, draft] }
+        setDrafts(next)
+        saveDrafts(next)
+        setMarkdown('')
+        setOnboarded(true)
+      }
+
+      const renameDraft = (id, name) => {
+        const clean = String(name || '').trim().slice(0, 40)
+        if (!clean) return
+        const next = { ...draftsRef.current, items: draftsRef.current.items.map((item) => (item.id === id ? { ...item, name: clean } : item)) }
+        setDrafts(next)
+        saveDrafts(next)
+      }
+
+      const deleteDraft = (id) => {
+        const data = draftsRef.current
+        const items = data.items.filter((item) => item.id !== id)
+        const next = { activeId: items.some((item) => item.id === data.activeId) ? data.activeId : items[0] ? items[0].id : '', items }
+        setDrafts(next)
+        saveDrafts(next)
+        if (next.activeId) {
+          const target = items.find((item) => item.id === next.activeId)
+          setMarkdown(target ? target.markdown : '')
+        } else {
+          setMarkdown('')
         }
       }
 
@@ -1785,6 +1929,26 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           h(
             'label',
             { className: 'wt-field' },
+            t('draft'),
+            h(Select, {
+              value: drafts.activeId,
+              onChange: (value) => switchDraft(value),
+              options: drafts.items.map((item) => ({ value: item.id, label: item.name })),
+            }),
+            h(
+              'button',
+              { type: 'button', className: 'wt-btn wt-btn-icon', onClick: createDraft, title: t('draftNew') },
+              '＋',
+            ),
+            h(
+              'button',
+              { type: 'button', className: 'wt-btn wt-btn-icon', onClick: () => togglePop('drafts'), title: t('draftManage') },
+              '⋯',
+            ),
+          ),
+          h(
+            'label',
+            { className: 'wt-field' },
             t('template'),
             h(Select, {
               value: look ? look.id : '',
@@ -1810,7 +1974,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               value: paletteId,
               onChange: (value) => {
                 setPaletteId(value)
-                if (value === 'custom') setPaletteOpen(true)
+                if (value === 'custom') setPop('palette')
               },
               options: palettes.map((item) => ({ value: item.id, label: item.name })),
             }),
@@ -1923,6 +2087,72 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             )
           : null,
 
+        pop === 'drafts'
+          ? h(
+              'div',
+              { className: 'wt-drafts-pop' },
+              h(
+                'div',
+                { className: 'wt-palette-head' },
+                h('span', { className: 'wt-palette-title' }, t('draftManage')),
+                h('div', { className: 'wt-spacer' }),
+                h('button', { type: 'button', className: 'wt-btn', onClick: createDraft }, t('draftNew')),
+                h('button', { type: 'button', className: 'wt-btn', onClick: () => setPop('') }, t('close')),
+              ),
+              h('div', { className: 'wt-palette-hint' }, t('draftManageHint')),
+              drafts.items.map((item) =>
+                h(
+                  'div',
+                  { className: 'wt-draft-row', key: item.id },
+                  editingDraft === item.id
+                    ? h('input', {
+                        className: 'wt-input',
+                        autoFocus: true,
+                        defaultValue: item.name,
+                        onBlur: (event) => {
+                          renameDraft(item.id, event.target.value)
+                          setEditingDraft('')
+                        },
+                        onKeyDown: (event) => {
+                          if (event.key === 'Enter') event.target.blur()
+                          if (event.key === 'Escape') setEditingDraft('')
+                        },
+                      })
+                    : h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: drafts.activeId === item.id ? 'wt-draft-name is-on' : 'wt-draft-name',
+                          onClick: () => switchDraft(item.id),
+                          onDoubleClick: () => setEditingDraft(item.id),
+                          title: t('draftRenameHint'),
+                        },
+                        item.name,
+                        h('span', { className: 'wt-draft-meta' }, `${item.markdown.length} 字`),
+                      ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'wt-deco-del',
+                      title: t('remove'),
+                      onClick: async () => {
+                        const proceed = await askConfirm({
+                          title: t('remove'),
+                          message: t('draftDeleteConfirm', item.name),
+                          primary: t('remove'),
+                          danger: true,
+                        })
+                        if (proceed) deleteDraft(item.id)
+                      },
+                    },
+                    '×',
+                  ),
+                ),
+              ),
+            )
+          : null,
+
         paletteOpen
           ? h(
               'div',
@@ -1933,7 +2163,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                 h('span', { className: 'wt-palette-title' }, t('customPalette')),
                 h('div', { className: 'wt-spacer' }),
                 h('button', { type: 'button', className: 'wt-btn', onClick: resetCustomPalette }, t('reset')),
-                h('button', { type: 'button', className: 'wt-btn', onClick: () => setPaletteOpen(false) }, t('close')),
+                h('button', { type: 'button', className: 'wt-btn', onClick: () => setPop('') }, t('close')),
               ),
               h('div', { className: 'wt-palette-hint' }, t('customPaletteHint')),
               h(
@@ -1943,6 +2173,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                   h(
                     'div',
                     { className: 'wt-palette-slot', key: `${index}-${color}` },
+                    h('span', { className: 'wt-palette-idx' }, `@${index + 1}`),
                     h('input', {
                       type: 'color',
                       className: 'wt-color',
@@ -2266,7 +2497,6 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                 { type: 'button', className: 'wt-btn', onClick: () => fileInput.current?.click(), title: t('importHint') },
                 t('importFile'),
               ),
-              h('button', { type: 'button', className: 'wt-btn', onClick: () => { commit(SAMPLE); setOnboarded(true) } }, t('sample')),
             ),
             h('input', {
               ref: fileInput,
@@ -2529,6 +2759,100 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       )
     }
 
+    /** 导入时选择目标文稿（只在有多篇时出现）。 */
+    function DraftPicker(props) {
+      if (!props || !props.open) return null
+      const zh = currentLang() === 'zh'
+      const items = props.drafts && props.drafts.items ? props.drafts.items : []
+      return React.createElement(
+        'div',
+        { onClick: () => props.onClose && props.onClose(), style: { position: 'fixed', inset: 0, zIndex: 9998, background: 'rgba(15,17,20,.32)', display: 'grid', placeItems: 'center' } },
+        React.createElement(
+          'div',
+          {
+            onClick: (event) => event.stopPropagation(),
+            role: 'dialog',
+            'aria-modal': 'true',
+            style: {
+              width: 400,
+              maxHeight: '70vh',
+              display: 'flex',
+              flexDirection: 'column',
+              background: 'var(--dsw-alias-bg-layer-2,#fff)',
+              color: 'var(--dsw-alias-label-primary,#1f2328)',
+              border: '1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.08))',
+              borderRadius: 'var(--dsw-radius-lg,16px)',
+              boxShadow: 'var(--dsw-elevation-panel,0 18px 48px -20px rgba(0,0,0,.35))',
+              padding: '16px 18px 14px',
+              font: '13px/1.6 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif',
+            },
+          },
+          React.createElement('div', { style: { fontSize: 14, fontWeight: 650, marginBottom: 4 } }, zh ? '导入到哪篇文稿？' : 'Which draft?'),
+          React.createElement(
+            'div',
+            { style: { color: 'var(--dsw-alias-label-secondary,#667085)', marginBottom: 12 } },
+            zh ? `这条消息 ${props.chars || 0} 字，选一篇文稿放进去。` : `${props.chars || 0} characters — pick a draft.`,
+          ),
+          React.createElement(
+            'div',
+            { style: { overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 6 } },
+            items.map((item) =>
+              React.createElement(
+                'button',
+                {
+                  key: item.id,
+                  type: 'button',
+                  onClick: () => props.onPick && props.onPick(item.id),
+                  style: {
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    textAlign: 'left',
+                    padding: '8px 10px',
+                    borderRadius: 9,
+                    border: '1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12))',
+                    background: 'transparent',
+                    color: 'inherit',
+                    cursor: 'pointer',
+                    font: 'inherit',
+                    fontSize: 12.5,
+                  },
+                },
+                React.createElement('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, item.name),
+                React.createElement(
+                  'span',
+                  { style: { flex: 'none', color: 'var(--dsw-alias-label-caption,#98a2b3)', fontSize: 11 } },
+                  `${item.markdown.length} 字`,
+                ),
+              ),
+            ),
+          ),
+          React.createElement(
+            'div',
+            { style: { display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 } },
+            React.createElement(
+              'button',
+              {
+                type: 'button',
+                onClick: () => props.onCreate && props.onCreate(),
+                style: { height: 30, padding: '0 13px', borderRadius: 8, border: 0, background: 'var(--dsw-alias-brand-primary-new-color,#4d6bfe)', color: '#fff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' },
+              },
+              zh ? '新建文稿并导入' : 'New draft',
+            ),
+            React.createElement(
+              'button',
+              {
+                type: 'button',
+                onClick: () => props.onClose && props.onClose(),
+                style: { height: 30, padding: '0 13px', borderRadius: 8, border: '1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12))', background: 'transparent', color: 'inherit', fontSize: 12.5, cursor: 'pointer', fontFamily: 'inherit' },
+              },
+              zh ? '取消' : 'Cancel',
+            ),
+          ),
+        ),
+      )
+    }
+
     /** 轻量下拉：避免原生 select 的系统控件观感。 */
     function Select(props) {
       const [open, setOpen] = React.useState(false)
@@ -2746,6 +3070,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
     function AssistantImportAction(props) {
       const [dialog, setDialog] = React.useState(null)
       const [notice, setNotice] = React.useState('')
+      const [picker, setPicker] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
       // 不在每次状态变化时重新渲染：selector 只回一个便宜的指纹，快照存进 ref，
       // 点击时才真正取正文。否则流式输出期间这个按钮会跟着每一帧重渲染。
@@ -2774,7 +3099,16 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         }
       }
 
-      const writeDraft = async (markdown) => {
+      /** 把正文写进指定文稿：本地多文稿 + 宿主 state 双写，再通知面板。 */
+      const writeIntoDraft = async (draftId, markdown) => {
+        const data = loadDrafts()
+        const items = data.items.slice()
+        const index = items.findIndex((item) => item.id === draftId)
+        const now = Date.now()
+        if (index >= 0) items[index] = { ...items[index], markdown, updatedAt: now }
+        else items.push({ id: draftId || newDraftId(), name: `${currentLang() === 'zh' ? '文稿' : 'Draft'} ${items.length + 1}`, markdown, updatedAt: now })
+        const next = { activeId: index >= 0 ? draftId : items[items.length - 1].id, items }
+        saveDrafts(next)
         const state = await readState()
         try {
           await fetch(`${ROUTE}/state`, {
@@ -2783,13 +3117,13 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             body: JSON.stringify({
               version: 1,
               prefs: (state && state.prefs) || {},
-              doc: { title: '', markdown, updatedAt: Date.now() },
+              doc: { title: '', markdown, updatedAt: now },
             }),
           })
         } catch (error) {
           console.error('[dsh-wechat-typeset] 写入失败：', error)
         }
-        bus.emit({ markdown })
+        bus.emit({ markdown, draftId: next.activeId })
       }
 
       const openPanel = () => {
@@ -2806,14 +3140,19 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           setNotice(zh ? '这条消息里没有可导入的正文。' : 'No importable text in this message.')
           return
         }
-        const state = await readState()
-        const existing = state && state.doc && typeof state.doc.markdown === 'string' ? state.doc.markdown : ''
-        if (!existing.trim()) {
-          await writeDraft(markdown)
-          openPanel()
+        const data = loadDrafts()
+        // 多篇文稿时先让用户选放哪一篇；只有一篇（或还没有）就直接导入
+        if (data.items.length > 1) {
+          setPicker({ markdown })
           return
         }
-        setDialog({ markdown, existing })
+        const target = data.items[0]
+        if (target && target.markdown.trim()) {
+          setDialog({ markdown, existing: target.markdown, draftId: target.id })
+          return
+        }
+        await writeIntoDraft(target ? target.id : newDraftId(), markdown)
+        openPanel()
       }
 
       const choose = async (action) => {
@@ -2821,35 +3160,13 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         if (!current) return
         setBusy(true)
         try {
-          if (action === 'replace') await writeDraft(current.markdown)
-          else if (action === 'append') await writeDraft(`${current.existing.trimEnd()}\n\n${current.markdown}`)
+          if (action === 'replace') await writeIntoDraft(current.draftId, current.markdown)
+          else if (action === 'append') await writeIntoDraft(current.draftId, `${current.existing.trimEnd()}\n\n${current.markdown}`)
           setDialog(null)
           openPanel()
         } finally {
           setBusy(false)
         }
-      }
-
-      const btnBase = {
-        height: 30,
-        padding: '0 13px',
-        borderRadius: 8,
-        fontSize: 12.5,
-        cursor: 'pointer',
-        fontFamily: 'inherit',
-      }
-      const btnPrimary = {
-        ...btnBase,
-        border: 0,
-        background: 'var(--dsw-alias-brand-primary-new-color,var(--dsw-alias-brand-primary,#4d6bfe))',
-        color: '#fff',
-        fontWeight: 600,
-      }
-      const btnGhost = {
-        ...btnBase,
-        border: '1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12))',
-        background: 'transparent',
-        color: 'inherit',
       }
 
       const dialogNode = dialog
@@ -2916,6 +3233,30 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           ),
         ),
         dialogNode,
+        React.createElement(DraftPicker, {
+          open: !!picker,
+          drafts: picker ? loadDrafts() : null,
+          chars: picker ? picker.markdown.length : 0,
+          onPick: async (draftId) => {
+            const data = loadDrafts()
+            const item = data.items.find((entry) => entry.id === draftId)
+            const markdown = picker ? picker.markdown : ''
+            setPicker(null)
+            if (item && item.markdown.trim()) {
+              setDialog({ markdown, existing: item.markdown, draftId })
+              return
+            }
+            await writeIntoDraft(draftId, markdown)
+            openPanel()
+          },
+          onCreate: async () => {
+            const markdown = picker ? picker.markdown : ''
+            setPicker(null)
+            await writeIntoDraft(newDraftId(), markdown)
+            openPanel()
+          },
+          onClose: () => setPicker(null),
+        }),
         React.createElement(ConfirmDialog, {
           open: !!notice,
           title: zh ? '提示' : 'Notice',
