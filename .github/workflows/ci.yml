@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 重建 client.js
+        run: node dev/build.mjs
+
+      - name: 检查构建产物与提交一致（防止改源码忘记重建）
+        run: |
+          if ! git diff --quiet -- client.js; then
+            echo "::error::client.js 与源码不一致，请在本地跑 node dev/build.mjs 后一起提交"
+            git diff --stat -- client.js
+            exit 1
+          fi
+
+      - name: 语法检查
+        run: |
+          node --check client.js
+          node --check index.js
+
+      - name: 冒烟断言
+        run: node dev/smoke.cjs
+
+      - name: 配色解析断言
+        run: node dev/test_palette.cjs
+
+      - name: 整轮聚合断言
+        run: node dev/test_turn_aggregate.cjs

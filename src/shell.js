@@ -1875,7 +1875,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             }
             // 分割线一定是块级；行内模式才是跟随文字
             setCustomDecos(safeCustomList())
-            insertSnippet({ md: inlineMode ? `:deco[${id}]:` : `\n::: deco ${id}\n:::\n`, inline: inlineMode })
+            insertSnippet({ md: decoMode === 'inline' ? `:deco[${id}]:` : `\n::: deco ${id}\n:::\n`, inline: decoMode === 'inline' })
           } catch (error) {
             console.error('[dsh-wechat-tool] 自定义 SVG 失败：', error)
             flash(currentLang() === 'zh' ? '这个 SVG 处理失败' : 'Could not process this SVG')

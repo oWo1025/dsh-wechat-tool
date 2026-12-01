@@ -75,7 +75,7 @@ dsh plugin --profile desktop add "$PWD"
 | 默认「可爱风」 | 首次打开自动套用并载入示例正文，一进来就能看到成品 |
 | 字号 14–17px | 改主题模板，标题比例自动跟随 |
 | 序号配色 | 4 套内置 + **自定义配色**（系统调色板 / `#rrggbb` / `rgb(r,g,b)`，2–6 色，供 `@1`–`@6`、`@auto` 取色） |
-| 元素库 | 7 组 40+ 个元素，点一下插入；行内元素会包裹选中文字 |
+| 元素库 | 6 组 42 个元素，点一下插入；行内元素会包裹选中文字 |
 | 模板片段 | 8 个（开头引导 / 文末互动 / 二维码 / 往期 / 作者卡 / 金句 / 目录 / 预告） |
 | 装饰元素 | 18 个内置 + **自定义 SVG 上传**（块级 / 行内 / 分割线三种模式） |
 
@@ -85,7 +85,7 @@ dsh plugin --profile desktop add "$PWD"
 |---|---|
 | 兼容性体检 | 20 条规则，标出不支持的写法 |
 | 体积体检 | 底栏常驻 `439 KB / 10 MB · 4%`，60% 变黄、80% 变红；悬停看分项与偏大块；≥80% 复制前确认 |
-| 去 AI 味 | 12 条确定性规则，可展开定位到具体句子（标注「仅供参考」） |
+| 去 AI 味 | 10 条确定性规则，可展开定位到具体句子（标注「仅供参考」） |
 | 文风指纹 | 导入 1–5 篇旧文 → 学成档案（句长 / 段长 / 人称 / 惯用词 / 标点 / 开头结尾），生成改写指令复制到对话 |
 | 复制富文本 | Clipboard API，失败回退 `execCommand` |
 | 导出 HTML | 交给 `wechat-publisher` 之类的技能发草稿箱 |
@@ -126,7 +126,7 @@ dsh plugin --profile desktop add "$PWD"
 
 ```
 wechat-typeset/
-├── index.js             宿主半区：状态落盘 + /dsh-wechat-typeset/* 路由（含公众号文章抓取）
+├── index.js             宿主半区：状态落盘 + /dsh-wechat-tool/* 路由（含公众号文章抓取）
 ├── client.js            浏览器半区（构建产物，勿手改）
 ├── src/
 │   ├── shell.js         客户端源码：侧边栏行 + main 面板 + 工作台 UI
@@ -135,7 +135,7 @@ wechat-typeset/
 ├── locale/              中英文词条
 └── dev/
     ├── build.py         src/shell.js + src/style.js + vendor → client.js
-    ├── smoke.cjs        55 项断言（渲染管线 + 槽位注册 + 文风内核）
+    ├── smoke.cjs        54 项断言（渲染管线 + 槽位注册 + 文风内核）
     ├── test_palette.cjs 13 项（颜色解析 + 配色接线）
     └── test_turn_aggregate.cjs  5 项（按轮聚合正文）
 ```
@@ -144,7 +144,7 @@ wechat-typeset/
 
 ```bash
 python dev/build.py            # 生成 client.js
-node dev/smoke.cjs             # 55 项断言
+node dev/smoke.cjs             # 54 项断言
 node dev/test_palette.cjs      # 配色解析
 node dev/test_turn_aggregate.cjs
 ```

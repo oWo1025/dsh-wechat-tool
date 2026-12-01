@@ -29,7 +29,6 @@ window.__ModuleLoader__.load({
      */
     const vendor = (function () {
       const window = {}
-      /* ---- vendor/themes.js ---- */
 ;
 /* ==========================================================
  * themes.js —— 主题系统（基础色 + 派生 + 模板）
@@ -353,7 +352,6 @@ window.__ModuleLoader__.load({
   };
 })(window);
 
-      /* ---- vendor/markdown.js ---- */
 ;
 /* ==========================================================
  * markdown.js —— 精简 Markdown 解析器（零依赖）
@@ -773,7 +771,6 @@ window.__ModuleLoader__.load({
   global.WeMarkdown = { parse: parse, parseInline: parseInline, htmlToMarkdown: htmlToMarkdown };
 })(window);
 
-      /* ---- vendor/decorations.js ---- */
 ;
 /* ==========================================================
  * decorations.js —— 内联 SVG 装饰元素库
@@ -1300,7 +1297,6 @@ window.__ModuleLoader__.load({
   };
 })(window);
 
-      /* ---- vendor/render.js ---- */
 ;
 /* ==========================================================
  * render.js —— 把 AST 渲染成「全内联样式」的 HTML
@@ -1683,7 +1679,6 @@ window.__ModuleLoader__.load({
   global.WeRender = { render: render, renderDetailed: renderDetailed, esc: esc, highlight: highlight };
 })(window);
 
-      /* ---- vendor/checker.js ---- */
 ;
 /* ==========================================================
  * checker.js —— 微信兼容性体检
@@ -1998,7 +1993,6 @@ window.__ModuleLoader__.load({
   };
 })(window);
 
-      /* ---- vendor/templates.js ---- */
 ;
 /* ==========================================================
  * templates.js —— 整篇模板库
@@ -4545,7 +4539,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             }
             // 分割线一定是块级；行内模式才是跟随文字
             setCustomDecos(safeCustomList())
-            insertSnippet({ md: inlineMode ? `:deco[${id}]:` : `\n::: deco ${id}\n:::\n`, inline: inlineMode })
+            insertSnippet({ md: decoMode === 'inline' ? `:deco[${id}]:` : `\n::: deco ${id}\n:::\n`, inline: decoMode === 'inline' })
           } catch (error) {
             console.error('[dsh-wechat-tool] 自定义 SVG 失败：', error)
             flash(currentLang() === 'zh' ? '这个 SVG 处理失败' : 'Could not process this SVG')
