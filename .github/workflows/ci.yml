@@ -39,3 +39,6 @@ jobs:
 
       - name: 整轮聚合断言
         run: node dev/test_turn_aggregate.cjs
+
+      - name: 存储层断言（分片/迁移/配额）
+        run: node dev/test_storage.cjs

@@ -831,38 +831,90 @@ window.__ModuleLoader__.load({
     }
 
     /** 多文稿：存 localStorage，结构 { activeId, items: [{id,name,markdown,updatedAt}] }。 */
+    // v1：单键存全部草稿（旧版，保留作迁移来源与备份）
     const DRAFTS_KEY = 'dsh-wechat-typeset.drafts.v1'
+    // v2：索引 + 每篇一个键。避免"改一个字重写 30MB 单体键"，也避免超配额一次性写失败
+    const DRAFTS_INDEX_KEY = 'dsh-wechat-typeset.drafts.v2.index'
+    const DRAFT_KEY_PREFIX = 'dsh-wechat-typeset.draft.v2.'
+    /** 已写入 localStorage 的正文，用于增量写（只写改动的那几篇） */
+    const savedContent = new Map()
+
+    function normalizeDraft(item) {
+      return {
+        id: String(item.id),
+        name: String(item.name || '文稿').slice(0, 40),
+        markdown: typeof item.markdown === 'string' ? item.markdown : '',
+        updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : Date.now(),
+        date: typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : '',
+      }
+    }
+
+    function readShards() {
+      const raw = window.localStorage ? window.localStorage.getItem(DRAFTS_INDEX_KEY) : null
+      if (!raw) return null
+      const index = JSON.parse(raw)
+      if (!index || !Array.isArray(index.items)) return null
+      const items = index.items
+        .filter((meta) => meta && typeof meta.id === 'string')
+        .slice(0, 40)
+        .map((meta) => {
+          const body = window.localStorage.getItem(DRAFT_KEY_PREFIX + meta.id)
+          const markdown = typeof body === 'string' ? body : ''
+          savedContent.set(meta.id, markdown)
+          return normalizeDraft({ ...meta, markdown })
+        })
+      const activeId = items.some((item) => item.id === index.activeId) ? index.activeId : items[0] ? items[0].id : ''
+      return { activeId, items }
+    }
 
     function loadDrafts() {
+      try {
+        const sharded = readShards()
+        if (sharded) return sharded
+      } catch (error) {
+        console.error('[dsh-wechat-tool] 分片草稿读取失败：', error)
+      }
+      // 迁移 v1 单键数据（保留原键不删，作为一次免费备份）
       try {
         const raw = window.localStorage ? window.localStorage.getItem(DRAFTS_KEY) : null
         const data = raw ? JSON.parse(raw) : null
         if (data && Array.isArray(data.items)) {
-          const items = data.items
-            .filter((item) => item && typeof item.id === 'string')
-            .slice(0, 40)
-            .map((item) => ({
-              id: item.id,
-              name: String(item.name || '文稿').slice(0, 40),
-              markdown: typeof item.markdown === 'string' ? item.markdown.slice(0, 400000) : '',
-              updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : Date.now(),
-              date: typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : '',
-            }))
-          const activeId = items.some((item) => item.id === data.activeId) ? data.activeId : items[0] && items[0].id
-          return { activeId: activeId || '', items }
+          const items = data.items.filter((item) => item && typeof item.id === 'string').slice(0, 40).map(normalizeDraft)
+          const activeId = items.some((item) => item.id === data.activeId) ? data.activeId : items[0] ? items[0].id : ''
+          const migrated = { activeId, items }
+          saveDrafts(migrated)
+          return migrated
         }
-      } catch {
-        /* 坏数据当空处理 */
+      } catch (error) {
+        console.error('[dsh-wechat-tool] v1 草稿迁移失败：', error)
       }
       return { activeId: '', items: [] }
     }
 
+    /** 只写改动过的那几篇正文 + 一份索引；返回是否全部写成功。 */
     function saveDrafts(data) {
       try {
-        if (window.localStorage) window.localStorage.setItem(DRAFTS_KEY, JSON.stringify(data))
+        if (!window.localStorage) return true
+        const items = (data.items || []).slice(0, 40)
+        for (const item of items) {
+          if (savedContent.get(item.id) === item.markdown) continue
+          window.localStorage.setItem(DRAFT_KEY_PREFIX + item.id, item.markdown)
+          savedContent.set(item.id, item.markdown)
+        }
+        for (const id of Array.from(savedContent.keys())) {
+          if (items.some((item) => item.id === id)) continue
+          window.localStorage.removeItem(DRAFT_KEY_PREFIX + id)
+          savedContent.delete(id)
+        }
+        window.localStorage.setItem(
+          DRAFTS_INDEX_KEY,
+          JSON.stringify({
+            activeId: data.activeId || '',
+            items: items.map((item) => ({ id: item.id, name: item.name, updatedAt: item.updatedAt, date: item.date || '' })),
+          }),
+        )
         return true
       } catch (error) {
-        // 配额写满时不能再假装成功：调用方会把结果反映到页脚
         console.error('[dsh-wechat-tool] 草稿写入失败：', error)
         return false
       }
@@ -905,7 +957,7 @@ window.__ModuleLoader__.load({
       try {
         const raw = window.localStorage ? window.localStorage.getItem(STYLE_KEY) : null
         const list = raw ? JSON.parse(raw) : []
-        return Array.isArray(list) ? list : []
+        return Array.isArray(list) ? list.slice(0, 12) : []
       } catch {
         return []
       }
@@ -913,7 +965,7 @@ window.__ModuleLoader__.load({
 
     function saveStyles(list) {
       try {
-        if (window.localStorage) window.localStorage.setItem(STYLE_KEY, JSON.stringify(list.slice(0, 20)))
+        if (window.localStorage) window.localStorage.setItem(STYLE_KEY, JSON.stringify(list.slice(0, 12)))
       } catch {
         /* 存不下就算了，不阻断 */
       }
@@ -1293,21 +1345,55 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
     }
 
     let saveTimer = 0
-    /** 700ms 防抖；返回 Promise<boolean>，让界面能显示"到底存没存上"。 */
+    let pendingSnapshot = null
+    let pendingSince = 0
+
+    function postState(snapshot, keepalive) {
+      return fetch(`${ROUTE}/state`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-wt-client': 'wechat-typeset' },
+        body: JSON.stringify(snapshot),
+        keepalive: !!keepalive,
+      })
+        .then((response) => !!response && response.ok)
+        .catch(() => false)
+    }
+
+    /**
+     * 防抖保存，但**最长等 2 秒**：用户连续打字不停顿时，也会每 2 秒落一次盘。
+     * 返回 Promise<boolean>，让界面能显示"到底存没存上"。
+     */
     function saveStateSoon(snapshot) {
+      pendingSnapshot = snapshot
+      if (!pendingSince) pendingSince = Date.now()
       if (saveTimer) clearTimeout(saveTimer)
+      const waited = Date.now() - pendingSince
+      const delay = Math.max(0, Math.min(700, 2000 - waited))
       return new Promise((resolve) => {
         saveTimer = setTimeout(() => {
           saveTimer = 0
-          fetch(`${ROUTE}/state`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', 'x-wt-client': 'wechat-typeset' },
-            body: JSON.stringify(snapshot),
-          })
-            .then((response) => resolve(!!response && response.ok))
-            .catch(() => resolve(false))
-        }, 700)
+          const snap = pendingSnapshot
+          pendingSnapshot = null
+          pendingSince = 0
+          if (!snap) {
+            resolve(true)
+            return
+          }
+          postState(snap, false).then(resolve)
+        }, delay)
       })
+    }
+
+    /** 关窗 / 切到后台时立刻把待写内容发出去（keepalive 让它活过页面卸载）。 */
+    function flushStateNow(keepalive) {
+      if (saveTimer) {
+        clearTimeout(saveTimer)
+        saveTimer = 0
+      }
+      const snap = pendingSnapshot
+      pendingSnapshot = null
+      pendingSince = 0
+      if (snap) postState(snap, keepalive)
     }
 
     // ---------------------------------------------------------------- 工作台
@@ -1373,6 +1459,8 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const past = useRef([])
       const future = useRef([])
       const lastPushAt = useRef(0)
+      // 只为触发重渲染：撤销/重做按钮的可用性要跟着历史栈变化
+      const [historyTick, setHistoryTick] = useState(0)
       // 收到「来自对话」的稿子时，面板不要立刻回写，避免覆盖按钮刚写入的内容
       const skipSaveUntil = useRef(0)
 
@@ -1382,18 +1470,38 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const decorations = useMemo(() => decorationList(), [])
 
       /** 记录一步历史（600ms 内的连续输入合并成一步）。 */
+      const bumpHistory = () => setHistoryTick((n) => n + 1)
+
+      /**
+       * 记一步历史。
+       * 600ms 内的连续输入算"一串"，只保留这一串**开始之前**的快照——
+       * 旧实现每次把最后一条覆盖成当前值，结果一串输入只能回退一个字符。
+       */
       const commit = (next) => {
         if (next === markdown) return
         const now = Date.now()
-        if (now - lastPushAt.current < 600 && past.current.length > 0) {
-          past.current[past.current.length - 1] = markdown
-        } else {
+        const sameBurst = now - lastPushAt.current < 600
+        if (!sameBurst) {
           past.current.push(markdown)
-          if (past.current.length > 120) past.current.shift()
+          // 按字符预算裁剪，长文不至于把内存撑爆
+          let total = past.current.reduce((sum, item) => sum + item.length, 0)
+          while (past.current.length > 120 || (total > 2000000 && past.current.length > 2)) {
+            total -= past.current[0].length
+            past.current.shift()
+          }
         }
         lastPushAt.current = now
         future.current = []
         setMarkdown(next)
+        bumpHistory()
+      }
+
+      /** 切换/新建/删除文稿时清空历史，避免把 A 的内容撤到 B 里。 */
+      const resetHistory = () => {
+        past.current = []
+        future.current = []
+        lastPushAt.current = 0
+        bumpHistory()
       }
 
       const undo = () => {
@@ -1402,12 +1510,14 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         future.current.push(markdown)
         lastPushAt.current = 0
         setMarkdown(previous)
+        bumpHistory()
       }
 
       const redo = () => {
         if (!future.current.length) return
         const next = future.current.pop()
         past.current.push(markdown)
+        bumpHistory()
         lastPushAt.current = 0
         setMarkdown(next)
       }
@@ -1466,6 +1576,43 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         document.addEventListener('keydown', onKey)
         return () => document.removeEventListener('keydown', onKey)
       }, [pop, markdown, ask, clipConflict, profileView])
+
+      // 另一个窗口改了草稿：合并进来，别让它被这个窗口的整块覆盖
+      useEffect(() => {
+        const onStorage = (event) => {
+          if (!event || !event.key) return
+          if (event.key !== DRAFTS_INDEX_KEY && !event.key.startsWith(DRAFT_KEY_PREFIX)) return
+          const incoming = loadDrafts()
+          const current = draftsRef.current
+          if (!incoming.items.length) return
+          const sameShape =
+            incoming.activeId === current.activeId &&
+            incoming.items.length === current.items.length &&
+            incoming.items.every((item) => current.items.some((old) => old.id === item.id && old.updatedAt === item.updatedAt))
+          if (sameShape) return
+          setDrafts(incoming)
+          const active = incoming.items.find((item) => item.id === incoming.activeId)
+          if (active) setMarkdown(active.markdown)
+        }
+        window.addEventListener('storage', onStorage)
+        return () => window.removeEventListener('storage', onStorage)
+      }, [])
+
+      // 关窗 / 切到后台：立刻把待写内容发出去，别让最后 700ms 的输入丢掉
+      useEffect(() => {
+        const onHide = () => flushStateNow(true)
+        const onVisibility = () => {
+          if (document.visibilityState === 'hidden') flushStateNow(true)
+        }
+        window.addEventListener('beforeunload', onHide)
+        window.addEventListener('pagehide', onHide)
+        document.addEventListener('visibilitychange', onVisibility)
+        return () => {
+          window.removeEventListener('beforeunload', onHide)
+          window.removeEventListener('pagehide', onHide)
+          document.removeEventListener('visibilitychange', onVisibility)
+        }
+      }, [])
 
       // 来自消息按钮的稿子：按钮已经把内容写进宿主，这里只管切到内存
       useEffect(
@@ -1731,6 +1878,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         const next = { activeId: id, items }
         setDrafts(next)
         saveDrafts(next)
+        resetHistory()
         setMarkdown(target.markdown)
         setOnboarded(true)
       }
@@ -1744,6 +1892,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         const next = { activeId: draft.id, items: [...items, draft] }
         setDrafts(next)
         saveDrafts(next)
+        resetHistory()
         setMarkdown('')
         setOnboarded(true)
       }
@@ -1801,6 +1950,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         const next = { activeId: items.some((item) => item.id === data.activeId) ? data.activeId : items[0] ? items[0].id : '', items }
         setDrafts(next)
         saveDrafts(next)
+        resetHistory()
         if (next.activeId) {
           const target = items.find((item) => item.id === next.activeId)
           setMarkdown(target ? target.markdown : '')
@@ -2054,6 +2204,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               return
             }
             const prefs = data.prefs || {}
+            resetHistory()
             if (typeof data.doc?.markdown === 'string') commit(data.doc.markdown)
             if (typeof prefs.size === 'number' && prefs.size >= 12 && prefs.size <= 20) setSize(prefs.size)
             if (typeof prefs.palette === 'string') setPaletteId(prefs.palette)
