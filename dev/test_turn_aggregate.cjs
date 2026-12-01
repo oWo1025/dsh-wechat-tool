@@ -2,7 +2,7 @@
 const fs = require('node:fs')
 const vm = require('node:vm')
 
-const src = fs.readFileSync('E:/dsh/wechat-typeset/client.js', 'utf8')
+const src = fs.readFileSync('E:/dsh/wechat-tool/client.js', 'utf8')
 const start = src.indexOf('function blocksToMarkdown(')
 const end = src.indexOf('async function sendDraftToPanel(')
 if (start < 0 || end < 0) throw new Error('找不到函数区间')
