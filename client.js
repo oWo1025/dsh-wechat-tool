@@ -2721,6 +2721,8 @@ function buildStylePrompt(profile, target) {
 
 
     const NS = 'dsh-wechat-typeset'
+    /** 交流与反馈：和 dsh-cost-meter 一样，链到仓库 README 的锚点，二维码放仓库里。 */
+    const COMMUNITY_URL = 'https://github.com/oWo1025/dsh-wechat-tool#交流与反馈'
     const ROUTE = '/dsh-wechat-typeset'
     const PANEL_ID = 'dsh-wechat-typeset'
     const CLIENT_BUILD = '0.3.0+build1'
@@ -2904,6 +2906,7 @@ function buildStylePrompt(profile, target) {
         close: '关闭',
         closeHint: '回到对话（Esc）',
         decoDivider: '分割线（自动补两侧线）',
+        community: '交流与反馈 ↗',
         emptyTitle: '左边写，右边看',
         empty: '粘贴或写 Markdown，右侧会实时预览成品效果',
         weekLabels: '一,二,三,四,五,六,日',
@@ -3037,6 +3040,7 @@ function buildStylePrompt(profile, target) {
         close: 'Close',
         closeHint: 'Back to the conversation (Esc)',
         decoDivider: 'Divider (auto side lines)',
+        community: 'Community & feedback ↗',
         emptyTitle: 'Write left, preview right',
         empty: 'Paste or write Markdown — the right side previews the result live',
         weekLabels: 'M,T,W,T,F,S,S',
@@ -3631,6 +3635,9 @@ padding:7px 10px;cursor:pointer;max-width:190px}
 .wt-tpl:hover{border-color:var(--wt-accent)}
 .wt-tpl b{display:block;font-size:12.5px;font-weight:600}
 .wt-tpl span{display:block;color:var(--wt-muted);font-size:11px;margin-top:2px;line-height:1.45}
+.wt-help-foot{margin-top:10px;padding-top:8px;border-top:1px solid var(--wt-border)}
+.wt-help-link{font-size:12px;color:var(--wt-accent);text-decoration:none}
+.wt-help-link:hover{text-decoration:underline}
 .wt-help{position:absolute;right:12px;top:48px;z-index:5;width:340px;background:var(--wt-surface);
 border:1px solid var(--wt-line);border-radius:12px;box-shadow:var(--wt-elev-soft);padding:13px 15px}
 .wt-help h4{margin:0 0 7px;font-size:13px;font-weight:650}
@@ -5260,6 +5267,15 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               { className: 'wt-help' },
               h('h4', null, t('helpTitle')),
               h('ol', null, (DICT[currentLang()].helpTips || []).map((tip, index) => h('li', { key: `tip${index}` }, tip))),
+              h(
+                'div',
+                { className: 'wt-help-foot' },
+                h(
+                  'a',
+                  { href: COMMUNITY_URL, target: '_blank', rel: 'noopener noreferrer', className: 'wt-help-link' },
+                  t('community'),
+                ),
+              ),
             )
           : null,
 
