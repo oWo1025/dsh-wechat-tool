@@ -2946,6 +2946,17 @@ function buildStylePrompt(profile, target) {
         help: '帮助',
         helpTitle: '三分钟上手',
         aiTitle: '去 AI 味',
+        aiNote: '以下为确定性规则匹配结果，仅供参考，不必全部照改。',
+        importFile: '导入',
+        importHint: '支持 .md / .html / .txt，按扩展名自动识别',
+        replaceDraft: '替换原文',
+        appendText: '追加文本',
+        templateConfirmTitle: '替换当前文稿？',
+        templateConfirmBody: '载入整篇模板会用模板自带的示例正文替换你现在的文稿。',
+        templateConfirmHint: '想保留现在的文稿，先导出备份再换模板。',
+        copyRiskTitle: '体积可能超限',
+        styleLinkConflictTitle: '文稿已有内容',
+        styleLinkConflictBody: '读取到的文章字数与现有文稿对比：',
         aiClean: '没检出明显的 AI 腔',
         aiCount: (n) => `${n} 处 AI 腔`,
         imgHint: (n) => `${n} 张图片：需先在素材库上传`,
@@ -3047,7 +3058,18 @@ function buildStylePrompt(profile, target) {
         exportHtml: 'Export HTML',
         help: 'Help',
         helpTitle: 'Three-minute start',
-        aiTitle: 'AI smell',
+        aiTitle: 'Remove AI tone',
+        aiNote: 'Deterministic rule matches — for reference only, no need to fix every one.',
+        importFile: 'Import',
+        importHint: 'Supports .md / .html / .txt; format is detected by extension',
+        replaceDraft: 'Replace',
+        appendText: 'Append',
+        templateConfirmTitle: 'Replace the draft?',
+        templateConfirmBody: 'Loading a whole-article template replaces your draft with its sample text.',
+        templateConfirmHint: 'Export a backup first if you want to keep the current draft.',
+        copyRiskTitle: 'Size may exceed the limit',
+        styleLinkConflictTitle: 'The draft is not empty',
+        styleLinkConflictBody: 'Characters in the fetched article vs. the draft: ',
         aiClean: 'No obvious AI tells',
         aiCount: (n) => `${n} AI tell(s)`,
         imgHint: (n) => `${n} image(s): upload to the material library first`,
@@ -3494,7 +3516,8 @@ min-height:220px;color:var(--wt-faint);font-size:12.5px;text-align:center;paddin
 .wt-badge-btn:hover{color:var(--wt-ink)}
 .wt-ai-pop{position:absolute;left:14px;bottom:34px;z-index:6;width:min(560px,calc(100% - 28px));background:var(--wt-surface);
 border:1px solid var(--wt-line);border-radius:12px;box-shadow:var(--wt-elev-prominent);padding:10px 12px}
-.wt-ai-pop-title{font-size:12px;font-weight:650;color:var(--wt-ink);margin-bottom:6px}
+.wt-ai-pop-title{font-size:12px;font-weight:650;color:var(--wt-ink);margin-bottom:2px}
+.wt-ai-note{font-size:11px;color:var(--wt-caption);margin-bottom:6px}
 .wt-ai-row{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:12px;line-height:1.5;border-top:1px solid var(--wt-border)}
 .wt-ai-row:first-of-type{border-top:0}
 .wt-ai-label{flex:none;color:var(--dsw-alias-state-warning,#f79009);font-weight:600}
@@ -3656,13 +3679,15 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [linkUrl, setLinkUrl] = useState('')
       const [profileView, setProfileView] = useState(null)
       const [clipConflict, setClipConflict] = useState(null)
+      // 统一的确认弹窗：resolve(true/false/'secondary')
+      const [ask, setAsk] = useState(null)
+      const askConfirm = (options) => new Promise((resolve) => setAsk({ options, resolve }))
       const [editingStyle, setEditingStyle] = useState('')
       const styleInput = useRef(null)
       const previewRef = useRef(null)
       const syncing = useRef(false)
       const taRef = useRef(null)
-      const mdInput = useRef(null)
-      const htmlInput = useRef(null)
+      const fileInput = useRef(null)
       const bakInput = useRef(null)
       const svgInput = useRef(null)
       // 撤回栈：past/future 存的是「上一次的 markdown」
@@ -3838,16 +3863,21 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         })
       }
 
-      const applyTemplate = (id) => {
+      const applyTemplate = async (id) => {
         if (!id) {
           setLook(null)
           return
         }
         const tpl = templates.find((item) => item.id === id)
         if (!tpl) return
-        if (!empty && typeof window.confirm === 'function') {
-          const zh = currentLang() === 'zh'
-          if (!window.confirm(zh ? '载入模板会替换当前文稿，继续？' : 'Loading a template replaces the draft. Continue?')) return
+        if (!empty) {
+          const proceed = await askConfirm({
+            title: t('templateConfirmTitle'),
+            message: t('templateConfirmBody'),
+            primary: t('replaceDraft'),
+            hint: t('templateConfirmHint'),
+          })
+          if (!proceed) return
         }
         commit(templateMarkdown(tpl))
         setLook(tpl)
@@ -3931,11 +3961,16 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             flash(zh ? '没取到正文' : 'No article text found')
             return
           }
-          if (markdown.trim() && typeof window.confirm === 'function') {
-            const replace = window.confirm(
-              zh ? `文稿已有 ${markdown.length} 字。\n\n确定 = 替换\n取消 = 追加到末尾` : 'Replace or append?',
-            )
-            setMarkdown(replace ? text : `${markdown.trimEnd()}\n\n${text}`)
+          if (markdown.trim()) {
+            const proceed = await askConfirm({
+              title: t('styleLinkConflictTitle'),
+              message: `${t('styleLinkConflictBody')}${markdown.length} → ${text.length}`,
+              primary: t('replaceDraft'),
+              secondary: t('appendText'),
+            })
+            if (proceed === true) setMarkdown(text)
+            else if (proceed === 'secondary') setMarkdown(`${markdown.trimEnd()}\n\n${text}`)
+            else return
           } else {
             setMarkdown(text)
           }
@@ -3967,7 +4002,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const onCopy = async () => {
         if (!rendered.html) return
         // ≥8 MB 先确认：粘贴后微信还会重写 DOM，体积会再涨，不能贴着 10 MB 才提醒
-        if (volume.ratio >= 0.8 && typeof window.confirm === 'function') {
+        if (volume.ratio >= 0.8) {
           const zh = currentLang() === 'zh'
           const fmt = vendor.checker.formatBytes
           const biggest = (volume.top && volume.top[0]) || null
@@ -3976,10 +4011,15 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               ? `最大一块 ${fmt(biggest.bytes)}，位于正文 ${Math.round((biggest.at || 0) * 100)}% 处。`
               : `Largest block ${fmt(biggest.bytes)} at ${Math.round((biggest.at || 0) * 100)}% of the body.`
             : ''
-          const message = zh
-            ? `当前约 ${fmt(volume.bytes)}，上限约 ${fmt(volume.limit)}，粘贴后很可能提示超过 10 兆保存失败。\n${detail}\n\n仍要复制吗？`
-            : `About ${fmt(volume.bytes)} of a ${fmt(volume.limit)} limit — pasting may fail with “exceeds 10 MB”.\n${detail}\n\nCopy anyway?`
-          if (!window.confirm(message)) return
+          const proceed = await askConfirm({
+            title: t('copyRiskTitle'),
+            message: zh
+              ? `当前约 ${fmt(volume.bytes)}，上限约 ${fmt(volume.limit)}，粘贴后很可能提示超过 10 兆保存失败。\n${detail}`
+              : `About ${fmt(volume.bytes)} of a ${fmt(volume.limit)} limit — pasting may fail.\n${detail}`,
+            primary: zh ? '仍然复制' : 'Copy anyway',
+            danger: true,
+          })
+          if (!proceed) return
         }
         const ok = await copyRichText(rendered.html, markdown)
         setCopied(ok ? 'copied' : 'copyFailed')
@@ -3990,12 +4030,13 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         setTimeout(() => setCopied(''), 2400)
       }
 
-      const readFile = (file, mode) => {
+      const readFile = (file) => {
         if (!file) return
         const reader = new FileReader()
         reader.onload = () => {
           const text = String(reader.result || '')
-          if (mode === 'html') {
+          const isHtml = /\.html?$/i.test(file.name || '')
+          if (isHtml) {
             try {
               commit(vendor.markdown.htmlToMarkdown(text))
             } catch {
@@ -4317,19 +4358,49 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           h('button', { type: 'button', className: 'wt-btn', onClick: () => closePanel(), title: t('closeHint') }, t('close')),
         ),
 
-        h(DraftConflictDialog, {
+        ask
+          ? h(ConfirmDialog, {
+              ...ask.options,
+              open: true,
+              onPrimary: () => {
+                const resolve = ask.resolve
+                setAsk(null)
+                resolve(true)
+              },
+              onSecondary: ask.options.secondary
+                ? () => {
+                    const resolve = ask.resolve
+                    setAsk(null)
+                    resolve('secondary')
+                  }
+                : undefined,
+              onCancel: () => {
+                const resolve = ask.resolve
+                setAsk(null)
+                resolve(false)
+              },
+              onClose: () => {
+                const resolve = ask.resolve
+                setAsk(null)
+                resolve(false)
+              },
+            })
+          : null,
+
+        h(ConfirmDialog, {
           open: !!clipConflict,
           title: t('clipTitle'),
-          existingChars: markdown.length,
-          incomingChars: clipConflict ? clipConflict.length : 0,
+          message: `${t('clipTitle')}: ${markdown.length} → ${clipConflict ? clipConflict.length : 0}`,
           hint: t('clipHint'),
-          onReplace: () => {
+          primary: t('replaceDraft'),
+          secondary: t('appendText'),
+          onPrimary: () => {
             commit(clipConflict || '')
             setOnboarded(true)
             setClipConflict(null)
             flash(t('clipDone'))
           },
-          onAppend: () => {
+          onSecondary: () => {
             commit(`${markdown.trimEnd()}\n\n${clipConflict || ''}`)
             setOnboarded(true)
             setClipConflict(null)
@@ -4618,9 +4689,14 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                                       type: 'button',
                                       className: 'wt-deco-del',
                                       title: t('remove'),
-                                      onClick: () => {
-                                        if (!window.confirm(t('removeConfirm'))) return
-                                        removeCustomDeco(deco.id)
+                                      onClick: async () => {
+                                        const proceed = await askConfirm({
+                                          title: t('remove'),
+                                          message: t('removeConfirm'),
+                                          primary: t('remove'),
+                                          danger: true,
+                                        })
+                                        if (proceed) removeCustomDeco(deco.id)
                                       },
                                     },
                                     '×',
@@ -4645,12 +4721,20 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               h('div', { className: 'wt-spacer' }),
               h('button', { type: 'button', className: 'wt-btn', onClick: () => setRailOpen((v) => !v) }, railOpen ? t('railHide') : t('rail')),
               h('button', { type: 'button', className: 'wt-btn', onClick: readClipboard, title: t('pasteHint') }, t('pasteClipboard')),
-              h('button', { type: 'button', className: 'wt-btn', onClick: () => mdInput.current?.click() }, t('importMd')),
-              h('button', { type: 'button', className: 'wt-btn', onClick: () => htmlInput.current?.click() }, t('importHtml')),
+              h(
+                'button',
+                { type: 'button', className: 'wt-btn', onClick: () => fileInput.current?.click(), title: t('importHint') },
+                t('importFile'),
+              ),
               h('button', { type: 'button', className: 'wt-btn', onClick: () => { commit(SAMPLE); setOnboarded(true) } }, t('sample')),
             ),
-            h('input', { ref: mdInput, type: 'file', accept: '.md,.markdown,.txt,text/markdown,text/plain', className: 'wt-sr', onChange: (event) => readFile(event.target.files?.[0], 'md') }),
-            h('input', { ref: htmlInput, type: 'file', accept: '.html,.htm,text/html', className: 'wt-sr', onChange: (event) => readFile(event.target.files?.[0], 'html') }),
+            h('input', {
+              ref: fileInput,
+              type: 'file',
+              accept: '.md,.markdown,.txt,.html,.htm,text/markdown,text/plain,text/html',
+              className: 'wt-sr',
+              onChange: (event) => readFile(event.target.files?.[0]),
+            }),
             h('input', { ref: bakInput, type: 'file', accept: '.json,application/json', className: 'wt-sr', onChange: (event) => importBackup(event.target.files?.[0]) }),
             h('input', { ref: svgInput, type: 'file', accept: '.svg,image/svg+xml', className: 'wt-sr', onChange: (event) => addCustomDeco(event.target.files?.[0]) }),
             onboarding,
@@ -4711,6 +4795,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               'div',
               { className: 'wt-ai-pop' },
               h('div', { className: 'wt-ai-pop-title' }, t('aiTitle')),
+              h('div', { className: 'wt-ai-note' }, t('aiNote')),
               aiIssues.map((issue, index) =>
                 h(
                   'div',
@@ -4815,17 +4900,19 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
     }
 
     /**
-     * 共用的三选弹窗：替换原文 / 追加文本 / 取消，右上角 ×。
-     * 消息按钮的导入、剪贴板导入都走同一个组件，样式与行为保持一致。
+     * 通用弹窗：主操作 / 次操作（可选）/ 取消 / 右上角 ×。
+     * 所有需要用户确认的地方都走它，避免系统原生 confirm 的复古观感。
      */
-    function DraftConflictDialog(props) {
+    function ConfirmDialog(props) {
       if (!props || !props.open) return null
       const zh = currentLang() === 'zh'
       const btnBase = { height: 30, padding: '0 13px', borderRadius: 8, fontSize: 12.5, cursor: 'pointer', fontFamily: 'inherit' }
       const primary = {
         ...btnBase,
         border: 0,
-        background: 'var(--dsw-alias-brand-primary-new-color,var(--dsw-alias-brand-primary,#4d6bfe))',
+        background: props.danger
+          ? 'var(--dsw-alias-state-error,#f04438)'
+          : 'var(--dsw-alias-brand-primary-new-color,#4d6bfe)',
         color: '#fff',
         fontWeight: 600,
       }
@@ -4855,7 +4942,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           React.createElement(
             'div',
             { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 } },
-            React.createElement('div', { style: { fontSize: 14, fontWeight: 650 } }, props.title || (zh ? '导入到公众号排版' : 'Import into WeChat typesetting')),
+            React.createElement('div', { style: { fontSize: 14, fontWeight: 650 } }, props.title || ''),
             React.createElement('div', { style: { flex: 1 } }),
             React.createElement(
               'button',
@@ -4881,23 +4968,23 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           ),
           React.createElement(
             'div',
-            { style: { color: 'var(--dsw-alias-label-secondary,#667085)', marginBottom: 14 } },
-            zh
-              ? `工作台里已有 ${props.existingChars} 字，这次导入 ${props.incomingChars} 字。`
-              : `The workbench has ${props.existingChars} characters; this import has ${props.incomingChars}.`,
+            { style: { color: 'var(--dsw-alias-label-secondary,#667085)', marginBottom: 14, whiteSpace: 'pre-wrap' } },
+            props.message || '',
           ),
           React.createElement(
             'div',
             { style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
-            React.createElement('button', { type: 'button', onClick: () => props.onReplace && props.onReplace(), style: primary }, zh ? '替换原文' : 'Replace'),
-            React.createElement('button', { type: 'button', onClick: () => props.onAppend && props.onAppend(), style: ghost }, zh ? '追加文本' : 'Append'),
-            React.createElement('button', { type: 'button', onClick: () => props.onCancel && props.onCancel(), style: ghost }, zh ? '取消' : 'Cancel'),
+            React.createElement('button', { type: 'button', onClick: () => props.onPrimary && props.onPrimary(), style: primary }, props.primary || (zh ? '确定' : 'OK')),
+            props.secondary
+              ? React.createElement('button', { type: 'button', onClick: () => props.onSecondary && props.onSecondary(), style: ghost }, props.secondary)
+              : null,
+            props.cancel === false
+              ? null
+              : React.createElement('button', { type: 'button', onClick: () => (props.onCancel ? props.onCancel() : close()), style: ghost }, props.cancel || (zh ? '取消' : 'Cancel')),
           ),
-          React.createElement(
-            'div',
-            { style: { marginTop: 10, fontSize: 11.5, color: 'var(--dsw-alias-label-caption,#98a2b3)' } },
-            props.hint || (zh ? '「取消」不改内容只打开工作台；点 × 或空白处则不导入。' : 'Cancel keeps the draft; × or the backdrop cancels.'),
-          ),
+          props.hint
+            ? React.createElement('div', { style: { marginTop: 10, fontSize: 11.5, color: 'var(--dsw-alias-label-caption,#98a2b3)' } }, props.hint)
+            : null,
         ),
       )
     }
@@ -5116,55 +5203,9 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       return parts.join('\n\n').trim()
     }
 
-    /** 把正文送进工作台：先落盘，再通过总线通知面板，最后切到面板。 */
-    async function sendDraftToPanel(markdown) {
-      const zh = currentLang() === 'zh'
-      const text = String(markdown || '').trim()
-      if (!text) {
-        if (typeof window.alert === 'function') window.alert(zh ? '这条消息里没有可导入的正文' : 'No importable text in this message')
-        return
-      }
-      let state = null
-      try {
-        const response = await fetch(`${ROUTE}/state`)
-        const body = await response.json()
-        state = body && body.ok ? body.value : null
-      } catch {
-        state = null
-      }
-      const existing = state && state.doc && typeof state.doc.markdown === 'string' ? state.doc.markdown : ''
-      let next = text
-      if (existing.trim() && typeof window.confirm === 'function') {
-        const replace = window.confirm(
-          zh
-            ? `工作台里已有 ${existing.length} 字。\n\n确定 = 替换\n取消 = 追加到末尾`
-            : `The workbench already has ${existing.length} characters.\n\nOK = replace\nCancel = append`,
-        )
-        next = replace ? text : `${existing.trimEnd()}\n\n${text}`
-      }
-      try {
-        await fetch(`${ROUTE}/state`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-wt-client': 'wechat-typeset' },
-          body: JSON.stringify({
-            version: 1,
-            prefs: (state && state.prefs) || {},
-            doc: { title: '', markdown: next, updatedAt: Date.now() },
-          }),
-        })
-      } catch (error) {
-        console.error('[dsh-wechat-typeset] 写入失败：', error)
-      }
-      bus.emit({ markdown: next })
-      try {
-        if (layoutApi && typeof layoutApi.selectPanel === 'function') layoutApi.selectPanel(PANEL_ID)
-      } catch (error) {
-        console.error('[dsh-wechat-typeset] 打开工作台失败：', error)
-      }
-    }
-
     function AssistantImportAction(props) {
       const [dialog, setDialog] = React.useState(null)
+      const [notice, setNotice] = React.useState('')
       const [busy, setBusy] = React.useState(false)
       // 不在每次状态变化时重新渲染：selector 只回一个便宜的指纹，快照存进 ref，
       // 点击时才真正取正文。否则流式输出期间这个按钮会跟着每一帧重渲染。
@@ -5222,7 +5263,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const onClick = async () => {
         const markdown = extract()
         if (!markdown.trim()) {
-          if (typeof window.alert === 'function') window.alert(zh ? '这条消息里没有可导入的正文' : 'No importable text in this message')
+          setNotice(zh ? '这条消息里没有可导入的正文。' : 'No importable text in this message.')
           return
         }
         const state = await readState()
@@ -5272,15 +5313,19 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       }
 
       const dialogNode = dialog
-        ? React.createElement(DraftConflictDialog, {
+        ? React.createElement(ConfirmDialog, {
             open: true,
             title: zh ? '导入到公众号排版' : 'Import into WeChat typesetting',
-            existingChars: dialog.existing.length,
-            incomingChars: dialog.markdown.length,
-            onReplace: () => choose('replace'),
-            onAppend: () => choose('append'),
+            message: zh
+              ? `工作台里已有 ${dialog.existing.length} 字，这次导入 ${dialog.markdown.length} 字。`
+              : `The workbench has ${dialog.existing.length} characters; this import has ${dialog.markdown.length}.`,
+            primary: zh ? '替换原文' : 'Replace',
+            secondary: zh ? '追加文本' : 'Append',
+            onPrimary: () => choose('replace'),
+            onSecondary: () => choose('append'),
             onCancel: () => choose('cancel'),
             onClose: () => setDialog(null),
+            hint: zh ? '「取消」不改内容只打开工作台；点 × 或空白处则不导入。' : 'Cancel keeps the draft; × or the backdrop cancels.',
           })
         : null
 
@@ -5331,6 +5376,15 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           ),
         ),
         dialogNode,
+        React.createElement(ConfirmDialog, {
+          open: !!notice,
+          title: zh ? '提示' : 'Notice',
+          message: notice,
+          primary: zh ? '知道了' : 'OK',
+          cancel: false,
+          onPrimary: () => setNotice(''),
+          onClose: () => setNotice(''),
+        }),
       )
     }
 
