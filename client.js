@@ -2906,7 +2906,8 @@ function buildStylePrompt(profile, target) {
         close: '关闭',
         closeHint: '回到对话（Esc）',
         decoDivider: '分割线（自动补两侧线）',
-        community: '交流与反馈 ↗',
+        communityTip: '插件交流群请',
+        communityLink: '查看二维码 ↗',
         emptyTitle: '左边写，右边看',
         empty: '粘贴或写 Markdown，右侧会实时预览成品效果',
         weekLabels: '一,二,三,四,五,六,日',
@@ -3040,7 +3041,8 @@ function buildStylePrompt(profile, target) {
         close: 'Close',
         closeHint: 'Back to the conversation (Esc)',
         decoDivider: 'Divider (auto side lines)',
-        community: 'Community & feedback ↗',
+        communityTip: 'Plugin WeChat group —',
+        communityLink: 'view QR code ↗',
         emptyTitle: 'Write left, preview right',
         empty: 'Paste or write Markdown — the right side previews the result live',
         weekLabels: 'M,T,W,T,F,S,S',
@@ -3636,6 +3638,7 @@ padding:7px 10px;cursor:pointer;max-width:190px}
 .wt-tpl b{display:block;font-size:12.5px;font-weight:600}
 .wt-tpl span{display:block;color:var(--wt-muted);font-size:11px;margin-top:2px;line-height:1.45}
 .wt-help-foot{margin-top:10px;padding-top:8px;border-top:1px solid var(--wt-border)}
+.wt-help-tip{font-size:12px;color:var(--wt-muted);margin-right:4px}
 .wt-help-link{font-size:12px;color:var(--wt-accent);text-decoration:none}
 .wt-help-link:hover{text-decoration:underline}
 .wt-help{position:absolute;right:12px;top:48px;z-index:5;width:340px;background:var(--wt-surface);
@@ -5276,10 +5279,11 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               h(
                 'div',
                 { className: 'wt-help-foot' },
+                h('span', { className: 'wt-help-tip' }, t('communityTip')),
                 h(
                   'a',
                   { href: COMMUNITY_URL, target: '_blank', rel: 'noopener noreferrer', className: 'wt-help-link' },
-                  t('community'),
+                  t('communityLink'),
                 ),
               ),
             )
