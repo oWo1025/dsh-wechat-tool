@@ -185,34 +185,65 @@ GitHub Action（[`qr-reminder.yml`](.github/workflows/qr-reminder.yml)）：超�
 | 自助 | 看 [Issue 列表](https://github.com/oWo1025/dsh-wechat-tool/issues?q=label%3Aqr) 里最近一次换码，或直接开 issue 找我要新码 |
 
 <details>
-<summary><strong>让二维码不再过期：三种方案（推荐第二种）</strong></summary>
+<summary><strong>让二维码不再过期：活码的原理与自建方案</strong></summary>
 
-微信群二维码固定 7 天失效，这是微信的限制，绕不过。常见的三种处理：
+微信群二维码 7 天失效，这是微信的硬限制。所谓「活码」，**不是让二维码不过期，而是让二维码里放的地址永远有效**：
 
-**方案 A：活码（推荐）**
+```
+群二维码（7 天就废）        →  活码（永不变）
+https://weixin.qq.com/g/xx      https://你的域名/join
+                                        ↓ 302 或落地页
+                                https://weixin.qq.com/g/yy  ← 这里随便换
+```
 
-用草料二维码、二维彩虹之类的「活码」服务：你拿到的是一个**永不变的图片地址**，
-后台随时把目标换成新的群二维码，仓库和 README 一行都不用改。
+二维码只记录一次，之后**换的是它指向的内容**，所以海报、名片、文章里印出去的那张码永远能用。
 
-- 优点：一次配置，长期有效；README 那张图永远是通的
-- 代价：依赖第三方服务（免费额度够个人用）
+### 方案 A：GitHub Pages 落地页（本仓库已实现，零成本）
 
-**方案 B：公众号二维码 + 关键词回复**
+```
+https://owo1025.github.io/dsh-wechat-tool/join/
+```
 
-README 放**公众号**二维码（公众号二维码不过期），关注后回复关键词拿最新群码。
+- 页面在 [`docs/join/index.html`](docs/join/index.html)，读取仓库里的 `docs/wechat-qr.png`（带时间戳绕缓存）
+- **换群 = 覆盖这张 PNG + 改 `docs/wechat-qr.json` 里的有效期**，落地页 URL 永远不变
+- 静态页没法做 302，但微信群场景**落地页反而更好**：微信里打开就能长按识别
+- 启用方式：仓库 Settings → Pages → Source 选 **GitHub Actions**，之后每次推 `docs/` 自动发布
 
-- 优点：公众号二维码永久有效，群码过期只改自动回复
-- 代价：得先有公众号（这个插件本身也是写给公众号创作者的，正好）
+一次性成本：用任意工具（草料二维码、在线生成器）把上面那个 URL 生成一张二维码，存成
+`docs/join-qr.png`，README 和其它地方都用这张——以后**再也不用重新生成二维码**。
 
-**方案 C：个人微信二维码**
+### 方案 B：Cloudflare Worker 真 302（免费额度够用）
 
-README 放个人微信二维码（不过期），想进群的加好友后拉群。
+想要「扫码直接跳」，用 Worker + KV 十来行：
 
-- 优点：零成本、不过期
-- 代价：加好友有上限，需要人工拉群
+```js
+export default {
+  async fetch(request, env) {
+    const target = (await env.KV.get('join')) || 'https://github.com/oWo1025/dsh-wechat-tool'
+    return Response.redirect(target, 302)
+  },
+}
+```
 
-> 现在用的是「直接放群码 + Action 提醒换图」，属于半自动。
-> 想彻底免维护，把 `docs/wechat-qr.png` 换成**活码图片**即可，其它都不用动。
+换目标：`wrangler kv:key put --binding=KV join "https://weixin.qq.com/g/新群id"`
+需要：Cloudflare 账号 + 一个域名（免费 `*.workers.dev` 也行）。
+
+### 方案 C：Netlify / Vercel 的 `_redirects`
+
+一行搞定 302，改一行提交即生效：
+
+```
+/join  https://weixin.qq.com/g/xxxxx  302
+```
+
+### 选哪个
+
+| 方案 | 成本 | 改目标的方式 | 适合 |
+|---|---|---|---|
+| **A. Pages 落地页** | 0 | 覆盖 PNG + 改 JSON | ✅ 微信群（本仓库现用） |
+| B. Worker 302 | 0（需账号） | API 改 KV | 想扫码直达 |
+| C. Netlify 重定向 | 0 | 改一行推一次 | 已有 Netlify 站点 |
+| 草料等活码服务 | 0，有配额 | 网页后台 | 不想维护仓库 |
 
 </details>
 

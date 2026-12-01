@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>加入交流群 · 公众号排版</title>
+    <meta name="description" content="dsh-wechat-typeset 微信交流群，二维码始终指向最新一张。" />
+    <style>
+      :root {
+        --ink: #1f2328;
+        --muted: #667085;
+        --faint: #98a2b3;
+        --line: #e6e9ef;
+        --accent: #4d6bfe;
+        --bg: #f7f8fa;
+        --surface: #fff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --ink: #e8eaee;
+          --muted: #9aa4b2;
+          --faint: #6b7480;
+          --line: #2a2f38;
+          --bg: #14171c;
+          --surface: #1b1f26;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 24px 18px 40px;
+        background: var(--bg);
+        color: var(--ink);
+        font: 15px/1.65 -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      }
+      main {
+        width: 100%;
+        max-width: 420px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        padding: 26px 22px 22px;
+        text-align: center;
+        box-shadow: 0 18px 48px -28px rgba(0, 0, 0, 0.35);
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 19px;
+        letter-spacing: -0.01em;
+      }
+      .sub {
+        margin: 0 0 18px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .qr-wrap {
+        position: relative;
+        display: inline-block;
+        padding: 12px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: #fff;
+      }
+      img.qr {
+        display: block;
+        width: 248px;
+        height: auto;
+        border-radius: 6px;
+      }
+      .hint {
+        margin: 16px 0 0;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .hint b {
+        color: var(--ink);
+      }
+      .meta {
+        margin: 12px 0 0;
+        font-size: 12px;
+        color: var(--faint);
+      }
+      .fallback {
+        margin-top: 18px;
+        padding-top: 14px;
+        border-top: 1px solid var(--line);
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+      .status {
+        margin-top: 10px;
+        font-size: 12px;
+        color: var(--faint);
+        min-height: 18px;
+      }
+      .status.bad {
+        color: #f04438;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>一起 AI，一路成长</h1>
+      <p class="sub">公众号排版 · 微信交流群</p>
+
+      <div class="qr-wrap">
+        <!-- 文件名固定，仓库里换了图这里就是最新的（加时间戳绕开缓存） -->
+        <img class="qr" id="qr" alt="微信交流群二维码" />
+      </div>
+
+      <p class="hint">在微信里<b>长按识别</b>，或截图后用扫一扫</p>
+      <p class="meta" id="meta"></p>
+      <p class="status" id="status"></p>
+
+      <div class="fallback">
+        二维码过期了？<a id="issues" href="https://github.com/oWo1025/dsh-wechat-tool/issues">开个 issue 找我要新码</a>，<br />
+        或者加微信 <b>oWo1025</b>（备注「排版」）我拉你进群。
+      </div>
+    </main>
+
+    <script>
+      // 这张页面就是「活码」的落地页：URL 永远不变，仓库里换图即可。
+      var qr = document.getElementById('qr')
+      var meta = document.getElementById('meta')
+      var status = document.getElementById('status')
+
+      // 每次打开都带时间戳，避免手机/微信缓存旧图
+      var stamp = Date.now()
+      qr.src = '../wechat-qr.png?v=' + stamp
+      qr.onerror = function () {
+        status.textContent = '二维码图片没加载出来，稍后重试或直接开 issue。'
+        status.className = 'status bad'
+      }
+
+      fetch('../wechat-qr.json?v=' + stamp, { cache: 'no-store' })
+        .then(function (r) {
+          return r.ok ? r.json() : null
+        })
+        .then(function (data) {
+          if (!data) return
+          if (data.expires) meta.textContent = '本码有效期至 ' + data.expires
+          if (data.note) meta.textContent = data.note
+        })
+        .catch(function () {
+          /* 没有 meta 文件也不影响使用 */
+        })
+    </script>
+  </body>
+</html>
