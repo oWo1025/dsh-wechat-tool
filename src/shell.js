@@ -246,6 +246,11 @@ window.__ModuleLoader__.load({
         quotaFull: '存储已满，改动未保存',
         quotaHint: '浏览器本地存储写满，最近的改动没存进去。请导出备份，再删掉几篇文稿。',
         saveFailed: '保存失败',
+        importBackupTitle: '导入备份会覆盖当前数据',
+        importBackupBody: '当前全部文稿、配色、文风档案和自定义装饰都会被备份内容替换。导入前会自动存一份本地快照。',
+        importBackupOk: '确认导入',
+        importBackupHint: '快照键名：dsh-wechat-typeset.drafts.v1.bak.<时间戳>',
+        importBackupWrongApp: '这个文件不是本插件的备份',
         clearDraft: '清空文稿',
         clearDraftConfirm: '清空当前文稿？内容会一起删掉，且无法撤销。',
         tooLong: '正文超过 20 万字，预览已暂停（复制与导出仍然可用）。建议拆成多篇文稿。',
@@ -387,6 +392,11 @@ window.__ModuleLoader__.load({
         quotaFull: 'Storage full — changes not saved',
         quotaHint: 'Local storage is full. Export a backup and delete some drafts.',
         saveFailed: 'Save failed',
+        importBackupTitle: 'Importing a backup overwrites everything',
+        importBackupBody: 'All drafts, palettes, voice profiles and custom decorations will be replaced. A local snapshot is saved first.',
+        importBackupOk: 'Import',
+        importBackupHint: 'Snapshot key: dsh-wechat-typeset.drafts.v1.bak.<timestamp>',
+        importBackupWrongApp: 'That file is not a backup of this plugin',
         clearDraft: 'Clear draft',
         clearDraftConfirm: 'Clear the current draft? Its content is deleted and cannot be undone.',
         tooLong: 'Over 200k characters — preview paused (copy and export still work).',
@@ -1321,7 +1331,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [loaded, setLoaded] = useState(false)
       const [saveState, setSaveState] = useState('idle') // idle | saving | saved | failed
       const [quotaFull, setQuotaFull] = useState(false)
-      const [onboarded, setOnboarded] = useState(true)
+      const [onboarded, setOnboarded] = useState(false)
       // 顶部浮层同一时间只开一个：开新的会自动收起旧的
       const [pop, setPop] = useState('')
       const togglePop = (name) => setPop((current) => (current === name ? '' : name))
@@ -1494,18 +1504,15 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             else if (hostMarkdown) setMarkdown(hostMarkdown)
             if (typeof prefs.size === 'number' && prefs.size >= 12 && prefs.size <= 20) setSize(prefs.size)
             if (typeof prefs.palette === 'string' && prefs.palette) setPaletteId(prefs.palette)
-            // 默认外观用「可爱风」：新用户一进来就看到成品，比空白页有说服力
-            const savedTemplate = typeof prefs.template === 'string' && prefs.template ? prefs.template : 'cute'
-            const tpl = templateList().find((item) => item.id === savedTemplate)
-            if (tpl) {
-              setLook(tpl)
-              const hasDraft = typeof state.doc?.markdown === 'string' && state.doc.markdown.trim() !== ''
-              if (!hasDraft && !prefs.template) {
-                setMarkdown(templateMarkdown(tpl))
-                setOnboarded(true)
-              }
-            }
-            setOnboarded(prefs.onboarded === true || (!prefs.template && !!tpl))
+            // 默认外观用「可爱风」，但**不再自动灌示例正文**：
+            // 新用户应该看到空白 + 三步引导，而不是一篇冒充自己草稿的营销文。
+            // prefs.template === '' 表示用户明确选了「默认外观」，不能当成「没选过」。
+            const neverChosen = typeof prefs.template !== 'string'
+            const savedTemplate = typeof prefs.template === 'string' && prefs.template ? prefs.template : neverChosen ? 'cute' : ''
+            const tpl = savedTemplate ? templateList().find((item) => item.id === savedTemplate) : null
+            setLook(tpl || null)
+            const hasContent = typeof state.doc?.markdown === 'string' && state.doc.markdown.trim() !== ''
+            setOnboarded(prefs.onboarded === true || hasContent)
             // 第一次用：把当前正文（或模板示例）落成第 1 篇文稿
             const data = loadDrafts()
             if (!data.items.length) {
@@ -2021,12 +2028,31 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         setPop('')
       }
 
-      const importBackup = (file) => {
+      const importBackup = async (file) => {
         if (!file) return
+        // 导入会整块替换文稿与设置：先问，再把当前数据存一份快照
+        const proceed = await askConfirm({
+          title: t('importBackupTitle'),
+          message: t('importBackupBody'),
+          primary: t('importBackupOk'),
+          danger: true,
+          hint: t('importBackupHint'),
+        })
+        if (!proceed) return
+        try {
+          const snapshot = JSON.stringify({ at: Date.now(), drafts: draftsRef.current, palette: customPalette, styles })
+          window.localStorage?.setItem(`dsh-wechat-typeset.drafts.v1.bak.${Date.now()}`, snapshot)
+        } catch {
+          /* 快照存不下不阻断，但下面的校验才是硬门槛 */
+        }
         const reader = new FileReader()
         reader.onload = () => {
           try {
             const data = JSON.parse(String(reader.result || '{}'))
+            if (data && data.app && data.app !== 'dsh-wechat-typeset' && data.app !== 'dsh-wechat-tool') {
+              flash(t('importBackupWrongApp'))
+              return
+            }
             const prefs = data.prefs || {}
             if (typeof data.doc?.markdown === 'string') commit(data.doc.markdown)
             if (typeof prefs.size === 'number' && prefs.size >= 12 && prefs.size <= 20) setSize(prefs.size)
@@ -2069,7 +2095,17 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             }
             if (Array.isArray(data.customDecorations)) {
               try {
-                vendor.decorations.custom.save(data.customDecorations)
+                // 备份里的 SVG 同样当不可信输入：逐条归一化 + 校验 + 限量，别把恶意/超大块塞进 localStorage
+                const clean = []
+                for (const item of data.customDecorations.slice(0, 40)) {
+                  if (!item || typeof item.tpl !== 'string') continue
+                  const prepared = vendor.decorations.custom.prepare(item.tpl, [], {})
+                  const svg = prepared && typeof prepared.svg === 'string' ? prepared.svg : item.tpl
+                  if (svg.length > 262144) continue
+                  if (vendor.decorations.custom.validate(svg)) continue
+                  clean.push({ id: String(item.id || `custom_${clean.length}`), name: String(item.name || '导入').slice(0, 24), tpl: svg })
+                }
+                vendor.decorations.custom.save(clean)
                 setCustomDecos(safeCustomList())
               } catch {
                 /* 备份里的自定义装饰坏掉不影响正文导入 */
