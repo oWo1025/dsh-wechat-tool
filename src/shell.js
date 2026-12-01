@@ -1005,6 +1005,12 @@ border:1px solid var(--wt-line);border-radius:12px;box-shadow:var(--wt-elev-prom
 .wt-ai-locate{flex:none;height:22px;padding:0 8px;border-radius:6px;border:1px solid var(--wt-line);background:transparent;
 color:var(--wt-ink);font-size:11.5px;cursor:pointer}
 .wt-ai-locate:hover{border-color:var(--wt-accent);color:var(--wt-accent)}
+.wt-crash{padding:24px;max-width:760px;margin:0 auto;color:var(--wt-ink);font-size:13px}
+.wt-crash-title{font-size:15px;font-weight:650;margin-bottom:10px}
+.wt-crash-detail{white-space:pre-wrap;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.7;
+background:var(--wt-surface);border:1px solid var(--wt-line);border-radius:10px;padding:12px;max-height:46vh;overflow:auto}
+.wt-crash-actions{display:flex;gap:8px;margin-top:12px}
+.wt-crash-hint{margin-top:10px;font-size:11.5px;color:var(--wt-muted)}
 .wt-cal-pop{position:absolute;right:12px;top:48px;z-index:9;width:min(560px,calc(100% - 24px));
 background:var(--wt-surface);border:1px solid var(--wt-line);border-radius:12px;
 box-shadow:var(--wt-elev-prominent),inset 0 0 0 .5px var(--wt-border);padding:12px 14px}
@@ -1226,7 +1232,6 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         const now = new Date()
         return { year: now.getFullYear(), month: now.getMonth() }
       })
-      const paletteOpen = pop === 'palette'
       const [copied, setCopied] = useState('')
       const [loaded, setLoaded] = useState(false)
       const [saving, setSaving] = useState(false)
@@ -1252,6 +1257,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [syncScroll, setSyncScroll] = useState(true)
       const aiOpen = pop === 'ai'
       const styleOpen = pop === 'style'
+      const paletteOpen = pop === 'palette'
       const [styles, setStyles] = useState(() => loadStyles())
       const [linkUrl, setLinkUrl] = useState('')
       const [profileView, setProfileView] = useState(null)
@@ -2938,7 +2944,68 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
     }
 
     /**
-     * 通用弹窗：主操作 / 次操作（可选）/ 取消 / 右上角 ×。
+     * 错误边界：渲染期抛错时显示原因，而不是留一片空白。
+     * 面板是整页插槽，一旦白屏用户没有任何线索，所以这里必须兜住。
+     */
+    class PanelBoundary extends React.Component {
+      constructor(props) {
+        super(props)
+        this.state = { error: null }
+      }
+
+      static getDerivedStateFromError(error) {
+        return { error }
+      }
+
+      componentDidCatch(error, info) {
+        console.error('[dsh-wechat-typeset] 渲染失败：', error, info)
+      }
+
+      render() {
+        const error = this.state.error
+        if (!error) return this.props.children
+        const zh = currentLang() === 'zh'
+        const detail = `${String((error && error.message) || error)}\n\n${String((error && error.stack) || '').slice(0, 1200)}`
+        return React.createElement(
+          'div',
+          { className: 'wt-crash' },
+          React.createElement('div', { className: 'wt-crash-title' }, zh ? '排版工作台渲染失败' : 'The workbench failed to render'),
+          React.createElement('pre', { className: 'wt-crash-detail' }, detail),
+          React.createElement(
+            'div',
+            { className: 'wt-crash-actions' },
+            React.createElement(
+              'button',
+              {
+                type: 'button',
+                className: 'wt-btn',
+                onClick: () => {
+                  try {
+                    navigator.clipboard?.writeText(detail)
+                  } catch {
+                    /* 复制失败就算了 */
+                  }
+                },
+              },
+              zh ? '复制错误信息' : 'Copy error',
+            ),
+            React.createElement(
+              'button',
+              { type: 'button', className: 'wt-btn', onClick: () => this.setState({ error: null }) },
+              zh ? '重试' : 'Retry',
+            ),
+            React.createElement('button', { type: 'button', className: 'wt-btn', onClick: () => closePanel() }, zh ? '关闭' : 'Close'),
+          ),
+          React.createElement(
+            'div',
+            { className: 'wt-crash-hint' },
+            zh ? '把上面的信息贴给 Agent 就能定位。' : 'Paste the text above to the agent to diagnose.',
+          ),
+        )
+      }
+    }
+
+    /** 通用弹窗：主操作 / 次操作（可选）/ 取消 / 右上角 ×。
      * 所有需要用户确认的地方都走它，避免系统原生 confirm 的复古观感。
      */
     function ConfirmDialog(props) {
@@ -3612,7 +3679,9 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         )
 
         step('panel', () =>
-          registerInto('main', { name: 'main', key: PANEL_ID, locale: NS }, Workbench),
+          registerInto('main', { name: 'main', key: PANEL_ID, locale: NS }, (props) =>
+            h(PanelBoundary, null, h(Workbench, props)),
+          ),
         )
 
         step('assistant-actions', () =>

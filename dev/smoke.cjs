@@ -99,6 +99,16 @@ const react = {
   useEffect: () => {},
   useMemo: (fn) => fn(),
   useRef: () => ({ current: null }),
+  // 错误边界是类组件，需要 Component 基类
+  Component: class {
+    constructor(props) {
+      this.props = props
+      this.state = {}
+    }
+    setState(next) {
+      this.state = { ...this.state, ...(typeof next === 'function' ? next(this.state) : next) }
+    }
+  },
 }
 
 const clientSource = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')

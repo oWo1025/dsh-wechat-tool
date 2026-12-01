@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.3 — 修复面板白屏
+
+- **根因**：0.17.0 把 `paletteOpen` 改成 `pop === 'palette'`，但这行写在 `const [pop, setPop]` **之前**，
+  `const` 的暂时性死区让首屏渲染抛 `Cannot access 'pop' before initialization`，整页白屏。
+  已把它移到 `pop` 声明之后。
+- **加错误边界** `PanelBoundary`：以后渲染期再抛错，会显示错误标题、堆栈、「复制错误信息 / 重试 / 关闭」，
+  而不是留一片空白让人无从下手。
+- `dev/smoke.cjs` 的 React 桩补上 `Component` 基类（错误边界是类组件）。
+
 ## 0.18.2 — 交流与反馈入口
 
 - 帮助浮层（右上角 `?`）底部加一行「交流与反馈 ↗」，链到仓库 README 的锚点。
