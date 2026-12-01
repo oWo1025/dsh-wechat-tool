@@ -114,7 +114,7 @@ const react = {
 const clientSource = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
 vm.runInThisContext(clientSource, { filename: 'client.js' })
 ok('client: 调用 __ModuleLoader__.load', typeof pluginFactory === 'function')
-ok('client: id 与包名一致', clientSource.includes("id: 'dsh-wechat-typeset'"))
+ok('client: id 与包名一致', clientSource.includes("id: 'dsh-wechat-tool'"))
 
 const plugin = pluginFactory((name) => {
   if (name === 'react') return react
@@ -141,14 +141,14 @@ ok('client: 声明了静态 inject', Array.isArray(plugin.inject) && plugin.inje
 
 const main = registrations.find((r) => r.options.name === 'main')
 const row = registrations.find((r) => r.options.name === 'sidebar.panellist')
-ok('client: 注册了 main 面板', !!main && main.options.key === 'dsh-wechat-typeset')
-ok('client: 注册了侧边栏行', !!row && row.options.id === 'dsh-wechat-typeset')
+ok('client: 注册了 main 面板', !!main && main.options.key === 'dsh-wechat-tool')
+ok('client: 注册了侧边栏行', !!row && row.options.id === 'dsh-wechat-tool')
 ok('client: 面板有组件', !!(main && typeof main.component === 'function'))
 ok('client: 侧边栏行有图标组件', !!(row && typeof row.component === 'function'))
 ok('client: 注册了中英字典', locales.some((x) => x.ns === NS_OF(locales)) && locales[0].dict.zh && locales[0].dict.en)
 
 function NS_OF(list) {
-  return list.length ? list[0].ns : 'dsh-wechat-typeset'
+  return list.length ? list[0].ns : 'dsh-wechat-tool'
 }
 
 // 模板与装饰：整篇模板能渲染出成品，说明 decorations 依赖也在作用域里

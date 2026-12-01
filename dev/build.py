@@ -45,7 +45,7 @@ def main():
     client = shell.replace(MARKER, "\n".join(parts))
 
     assert "window.__ModuleLoader__.load(" in client
-    assert "id: 'dsh-wechat-typeset'" in client
+    assert "id: 'dsh-wechat-tool'" in client
     assert not re.search(r"^\s*import\s+", client, re.M), "client.js 里不能有 import"
 
     open(OUT, "w", encoding="utf-8", newline="\n").write(client)

@@ -1,5 +1,5 @@
 /**
- * 公众号排版 —— 浏览器半区。
+ * 公众号助手 —— 浏览器半区。
  *
  * 这段代码不是被 import 的，而是被 DSH 的客户端模块加载器当成脚本文本取走、在页面里执行。约定：
  *   1. 调用 window.__ModuleLoader__.load({ id, factory })
@@ -7,7 +7,7 @@
  *   3. factory(require) 里用 require('react') 拿 React（宿主模块表提供，不要自己装）
  *
  * 它做三件事：
- *   - 在左侧栏注册一行「公众号排版」（槽位 sidebar.panellist）
+ *   - 在左侧栏注册一行「公众号助手」（槽位 sidebar.panellist）
  *   - 在 main 插槽注册整页工作台（点那一行由宿主切换过去）
  *   - 把 Markdown 渲染成「全内联样式」的 HTML，再用富文本剪贴板交给微信编辑器
  *
@@ -16,7 +16,7 @@
  */
 
 window.__ModuleLoader__.load({
-  id: 'dsh-wechat-typeset',
+  id: 'dsh-wechat-tool',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -50,11 +50,11 @@ window.__ModuleLoader__.load({
 
     /* @@STYLE@@ */
 
-    const NS = 'dsh-wechat-typeset'
+    const NS = 'dsh-wechat-tool'
     /** 交流与反馈：和 dsh-cost-meter 一样，链到仓库 README 的锚点，二维码放仓库里。 */
     const COMMUNITY_URL = 'https://github.com/oWo1025/dsh-wechat-tool#交流与反馈'
-    const ROUTE = '/dsh-wechat-typeset'
-    const PANEL_ID = 'dsh-wechat-typeset'
+    const ROUTE = '/dsh-wechat-tool'
+    const PANEL_ID = 'dsh-wechat-tool'
     const CLIENT_BUILD = '0.3.0+build1'
 
     const THEMES = [
@@ -201,8 +201,8 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------- 字典
     const DICT = {
       zh: {
-        nav: '公众号排版',
-        title: '公众号排版',
+        nav: '公众号助手',
+        title: '公众号助手',
         subtitle: 'Markdown → 全内联样式富文本，粘贴即用',
         theme: '主题',
         template: '整篇模板',
@@ -1801,7 +1801,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           }
           const text = await navigator.clipboard.readText()
           if (text && text.trim() && markdown.trim()) {
-            // 和「导入到公众号排版」用同一个弹窗，行为一致
+            // 和「导入到公众号助手」用同一个弹窗，行为一致
             setClipConflict(text)
             return
           }
@@ -1988,7 +1988,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const exportHtml = () => {
         if (!rendered.html) return
         try {
-          const doc = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>公众号排版</title></head><body>${rendered.html}</body></html>`
+          const doc = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>公众号助手</title></head><body>${rendered.html}</body></html>`
           const blob = new Blob([doc], { type: 'text/html;charset=utf-8' })
           const url = URL.createObjectURL(blob)
           const a = document.createElement('a')
@@ -3307,7 +3307,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
     }
 
     /** ---------------------------------------------------------------
-     * 每条助手消息底部的「导入到公众号排版」按钮。
+     * 每条助手消息底部的「导入到公众号助手」按钮。
      * 插槽把 useChat 递进来了：按 messageId 找到该节点，把 blocks 拼回 Markdown。
      * --------------------------------------------------------------- */
     function blocksToMarkdown(blocks) {
@@ -3511,7 +3511,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const dialogNode = dialog
         ? React.createElement(ConfirmDialog, {
             open: true,
-            title: zh ? '导入到公众号排版' : 'Import into WeChat typesetting',
+            title: zh ? '导入到公众号助手' : 'Import into WeChat Assistant',
             message: zh
               ? `工作台里已有 ${dialog.existing.length} 字，这次导入 ${dialog.markdown.length} 字。`
               : `The workbench has ${dialog.existing.length} characters; this import has ${dialog.markdown.length}.`,
@@ -3530,13 +3530,13 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         null,
         React.createElement(
           Tip,
-          { label: zh ? '导入到公众号排版' : 'Import into WeChat typesetting' },
+          { label: zh ? '导入到公众号助手' : 'Import into WeChat Assistant' },
           React.createElement(
             'button',
             {
               type: 'button',
               onClick,
-              'aria-label': zh ? '导入到公众号排版' : 'Import into WeChat typesetting',
+              'aria-label': zh ? '导入到公众号助手' : 'Import into WeChat Assistant',
               style: {
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -3677,7 +3677,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         step('sidebar', () =>
           registerInto(
             'sidebar.panellist',
-            { name: 'sidebar.panellist', id: PANEL_ID, order: 6, label: () => '公众号排版', locale: NS },
+            { name: 'sidebar.panellist', id: PANEL_ID, order: 6, label: () => (currentLang() === 'zh' ? '公众号助手' : 'WeChat Assistant'), locale: NS },
             (owner) => h(PanelIcon, { size: (owner && owner.size) || 16 }),
           ),
         )
@@ -3720,7 +3720,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               console.warn(`[dsh-wechat-typeset] 侧边栏行未挂上，第 ${attempt} 次补注册`)
               try {
                 ctx.slots.register(
-                  { name: 'sidebar.panellist', id: PANEL_ID, order: 6, label: () => '公众号排版', locale: NS },
+                  { name: 'sidebar.panellist', id: PANEL_ID, order: 6, label: () => (currentLang() === 'zh' ? '公众号助手' : 'WeChat Assistant'), locale: NS },
                   (owner) => h(PanelIcon, { size: (owner && owner.size) || 16 }),
                 )
               } catch (error) {

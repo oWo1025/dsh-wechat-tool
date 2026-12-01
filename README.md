@@ -1,13 +1,16 @@
-# 公众号排版 · dsh-wechat-typeset
+# 公众号助手 · dsh-wechat-tool
 
 <img src="docs/hero.svg" alt="侧边栏工作台：元素库 / 文稿 / 实时预览" width="100%">
 
-> 侧边栏里的排版工作台：Markdown 进去，**全内联样式的富文本**出来，`Ctrl+V` 贴进公众号编辑器。
-> 图文样式、模板、装饰一次排好，不用在后台一点点改。
+> 侧边栏里的公众号工作台：Markdown 进去，**全内联样式的富文本**出来，`Ctrl+V` 贴进微信公众号编辑器。
+> 整篇模板、元素库、自定义装饰、多文稿与排期、文风指纹一次备齐，不用在后台一点点改。
+>
+> 如果你在找：**公众号排版工具**、**Markdown 转公众号**、**公众号一键排版**、**去 AI 味**、
+> **文风分析 / 模仿自己语气**——这个插件覆盖的就是这几件事。
 
 [![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.x-111?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
 [![MIT](https://img.shields.io/badge/license-MIT-4d6bfe?style=flat-square)](LICENSE)
-[![version](https://img.shields.io/badge/version-0.18.0-111?style=flat-square)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.19.0-111?style=flat-square)](CHANGELOG.md)
 
 ---
 
@@ -25,13 +28,13 @@ Markdown → 解析 → 套模板生成内联样式 → 富文本剪贴板 → �
 
 ## 安装
 
-在 DSH 的「插件」→「添加插件」里输入 `dsh-wechat-typeset`，装完从侧边栏打开「公众号排版」。
+在 DSH 的「插件」→「添加插件」里输入 `dsh-wechat-tool`，装完从侧边栏打开「公众号助手」。
 
 命令行安装：
 
 ```bash
 # 桌面版
-dsh plugin --profile desktop add dsh-wechat-typeset
+dsh plugin --profile desktop add dsh-wechat-tool
 
 # 从本仓库源码安装
 git clone https://github.com/oWo1025/dsh-wechat-tool.git
@@ -39,16 +42,16 @@ cd dsh-wechat-tool
 dsh plugin --profile desktop add "$PWD"
 ```
 
-> 仓库名是 `dsh-wechat-tool`，插件包名是 `dsh-wechat-typeset`——安装时用**包名**。
+> 包名与仓库名一致：`dsh-wechat-tool`。
 
 ## 三分钟上手
 
-1. 侧边栏点「**公众号排版**」，打开整页工作台
+1. 侧边栏点「**公众号助手**」，打开整页工作台
 2. 左边写或粘贴 Markdown；也可以「**导入**」`.md / .markdown / .txt / .html`（HTML 自动转 Markdown）
 3. 右边实时预览（677px，与公众号正文同宽），底栏显示字数、体积、兼容性体检、AI 腔
 4. 点右上角「**复制到公众号**」，去后台 `Ctrl+V`
 
-**还有一个更省事的入口**：在对话里对着任意一条回答，点底部那排按钮里的「**纸笔图标**」，这条回答会直接送进排版工作台并自动切过去——不用复制、不用切窗口。
+**还有一个更省事的入口**：在对话里对着任意一条回答，点底部那排按钮里的「**纸笔图标**」，这条回答会直接送进公众号工作台并自动切过去——不用复制、不用切窗口。
 
 ## 功能
 
@@ -98,7 +101,7 @@ dsh plugin --profile desktop add "$PWD"
 
 ## 数据存在哪
 
-| 数据 | 位置 |
+| 数据 | 位置（目录沿用旧名，升级后草稿不丢） |
 |---|---|
 | 偏好、当前文稿、模板、字号、配色 | `$DSH_HOME/wechat-typeset/state.json` |
 | 多文稿、自定义配色、元素栏分组、文风档案 | 浏览器 `localStorage`（`dsh-wechat-typeset.*`） |

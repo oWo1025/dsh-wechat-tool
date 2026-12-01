@@ -1,10 +1,10 @@
-# 公众号排版的配置层。
+# 公众号助手的配置层。
 #
 # 一行就够：宿主半区（index.js）负责偏好与草稿落盘，浏览器半区（client.js）
-# 在侧边栏注册一行「公众号排版」，点开是一个整页工作台。
+# 在侧边栏注册一行「公众号助手」，点开是一个整页工作台。
 - insert:
-    - id: wechat-typeset
-      name: 'dsh-wechat-typeset'
+    - id: wechat-tool
+      name: 'dsh-wechat-tool'
       # config 可选。prefsFile 用来换草稿/偏好文件的位置（默认在 $DSH_HOME 下）。
       #
       # config:

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.19.0 — 改名：dsh-wechat-tool / 公众号助手
+
+⚠️ **这是破坏性变更，需要重装插件**：包名和插件 id 都变了，宿主不会自动迁移。
+
+```bash
+dsh plugin --profile desktop remove dsh-wechat-typeset
+dsh plugin --profile desktop add link:E:/dsh/wechat-typeset   # 或从市场安装新名
+```
+
+- 包名 / 插件 id / 路由：`dsh-wechat-typeset` → `dsh-wechat-tool`
+- 侧边栏标签：「公众号排版」→「**公众号助手**」（英文 WeChat Assistant）
+- 面板标题、导出 HTML 的 `<title>`、「导入到公众号助手」按钮同步改名
+- **数据不丢**：宿主数据目录仍是 `$DSH_HOME/wechat-typeset`，localStorage 的键也没换
+  （`dsh-wechat-typeset.drafts.v1` 等），所以文稿、配色、文风档案原样保留
+- 搜索优化：`package.json` 的 description/keywords、`locale/*.json` 的市场文案、
+  README 首段都补了「公众号排版 / Markdown 转公众号 / 去 AI 味 / 文风分析」等检索词
+
 ## 0.18.4 — 交流入口文案
 
 - 帮助浮层底部改成「插件交流群请 **查看二维码 ↗**」，点链接跳到 GitHub README 的「交流与反馈」章节。

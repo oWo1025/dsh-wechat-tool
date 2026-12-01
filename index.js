@@ -15,12 +15,12 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 /** 插件名（诊断日志里显示）。 */
-export const name = 'dsh-wechat-typeset'
+export const name = 'dsh-wechat-tool'
 
 /** 与 package.json 对齐，只用于 /health 自证。 */
-const VERSION = '0.18.4'
+const VERSION = '0.19.0'
 
-const ROUTE_PATH = '/dsh-wechat-typeset'
+const ROUTE_PATH = '/dsh-wechat-tool'
 const BODY_LIMIT = 4 * 1024 * 1024
 
 /** 取一个可用的日志对象；拿不到就退回 console。 */
