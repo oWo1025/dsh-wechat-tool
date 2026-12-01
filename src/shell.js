@@ -243,6 +243,12 @@ window.__ModuleLoader__.load({
         weekLabels: '一,二,三,四,五,六,日',
         elementsLib: '元素库',
         locate: '定位',
+        quotaFull: '存储已满，改动未保存',
+        quotaHint: '浏览器本地存储写满，最近的改动没存进去。请导出备份，再删掉几篇文稿。',
+        saveFailed: '保存失败',
+        clearDraft: '清空文稿',
+        clearDraftConfirm: '清空当前文稿？内容会一起删掉，且无法撤销。',
+        tooLong: '正文超过 20 万字，预览已暂停（复制与导出仍然可用）。建议拆成多篇文稿。',
         draft: '文稿',
         schedule: '排期',
         scheduleHint: '把文稿拖到日期格子里排期；双击格子里的文稿可取消排期。',
@@ -378,6 +384,12 @@ window.__ModuleLoader__.load({
         weekLabels: 'M,T,W,T,F,S,S',
         elementsLib: 'Elements',
         locate: 'Locate',
+        quotaFull: 'Storage full — changes not saved',
+        quotaHint: 'Local storage is full. Export a backup and delete some drafts.',
+        saveFailed: 'Save failed',
+        clearDraft: 'Clear draft',
+        clearDraftConfirm: 'Clear the current draft? Its content is deleted and cannot be undone.',
+        tooLong: 'Over 200k characters — preview paused (copy and export still work).',
         draft: 'Draft',
         schedule: 'Schedule',
         scheduleHint: 'Drag a draft into a day cell to schedule it; double-click a chip to clear.',
@@ -557,15 +569,74 @@ window.__ModuleLoader__.load({
       return th
     }
 
-    /** 预览前的最小清洗：去掉脚本、内联网页、事件属性与 javascript: 链接。 */
+    /**
+     * 预览 / 剪贴板前的清洗。
+     *
+     * 用 DOM 解析 + 标签/属性白名单，而不是正则——正则版本可被 `<svg/onload=>`、
+     * 未闭合 `<iframe srcdoc>`、实体编码的 `javascript:` 绕过，且会误删正文里的
+     * 文本节点（把代码示例改坏）。白名单之外的元素整体丢弃，属性逐个校验。
+     */
+    const ALLOWED_TAGS = new Set([
+      'p', 'br', 'hr', 'div', 'section', 'span', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'ins',
+      'sub', 'sup', 'small', 'code', 'pre', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+      'ul', 'ol', 'li', 'a', 'img', 'figure', 'figcaption', 'table', 'thead', 'tbody', 'tfoot',
+      'tr', 'th', 'td', 'caption', 'colgroup', 'col', 'mark', 'dl', 'dt', 'dd',
+      'svg', 'g', 'defs', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'use',
+      'text', 'tspan', 'linearGradient', 'radialGradient', 'stop', 'clipPath', 'mask', 'title', 'desc',
+    ])
+    const ALLOWED_ATTRS = new Set([
+      'style', 'href', 'src', 'alt', 'title', 'width', 'height', 'viewBox', 'preserveAspectRatio',
+      'd', 'fill', 'fill-rule', 'clip-rule', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin',
+      'stroke-dasharray', 'stroke-opacity', 'fill-opacity', 'opacity', 'transform',
+      'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'points', 'dx', 'dy',
+      'offset', 'stop-color', 'stop-opacity', 'gradientUnits', 'gradientTransform',
+      'colspan', 'rowspan', 'align', 'valign', 'role', 'aria-label', 'aria-hidden',
+      'id', 'data-b', 'xmlns', 'xmlns:xlink', 'xlink:href', 'clip-path', 'mask', 'letter-spacing',
+    ])
+    const SAFE_URL = /^(https?:|mailto:|tel:|#)/i
+
     function sanitizeHtml(html) {
-      let out = String(html || '')
-      out = out.replace(/<script[\s\S]*?<\/script>/gi, '')
-      out = out.replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
-      out = out.replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
-      out = out.replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-      out = out.replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '$1="#"')
-      return out
+      const raw = String(html || '')
+      // Node 侧（构建 / 冒烟）没有 DOM：原样返回，不阻断测试
+      if (typeof DOMParser === 'undefined') return raw
+      try {
+        const doc = new DOMParser().parseFromString(`<!doctype html><body>${raw}</body>`, 'text/html')
+        const walk = (node) => {
+          for (const child of Array.from(node.children || [])) {
+            const tag = String(child.tagName || '').toLowerCase()
+            if (!ALLOWED_TAGS.has(tag)) {
+              child.remove()
+              continue
+            }
+            for (const attr of Array.from(child.attributes || [])) {
+              const name = String(attr.name || '').toLowerCase()
+              const value = String(attr.value || '')
+              // 事件属性、srcdoc、style 里的外链一律清掉
+              if (name.startsWith('on') || name === 'srcdoc') {
+                child.removeAttribute(attr.name)
+                continue
+              }
+              if (!ALLOWED_ATTRS.has(name)) {
+                child.removeAttribute(attr.name)
+                continue
+              }
+              if ((name === 'href' || name === 'src' || name === 'xlink:href') && !SAFE_URL.test(value.trim())) {
+                child.removeAttribute(attr.name)
+                continue
+              }
+              if (name === 'style' && /(url\s*\(|expression\s*\(|@import|behavior\s*:)/i.test(value)) {
+                child.removeAttribute(attr.name)
+              }
+            }
+            walk(child)
+          }
+        }
+        walk(doc.body)
+        return doc.body.innerHTML
+      } catch (error) {
+        console.error('[dsh-wechat-tool] 清洗失败，回退为原文：', error)
+        return raw
+      }
     }
 
     function renderArticle(markdown, theme) {
@@ -779,8 +850,11 @@ window.__ModuleLoader__.load({
     function saveDrafts(data) {
       try {
         if (window.localStorage) window.localStorage.setItem(DRAFTS_KEY, JSON.stringify(data))
-      } catch {
-        /* 写不下不影响编辑 */
+        return true
+      } catch (error) {
+        // 配额写满时不能再假装成功：调用方会把结果反映到页脚
+        console.error('[dsh-wechat-tool] 草稿写入失败：', error)
+        return false
       }
     }
 
@@ -927,7 +1001,7 @@ font-size:12px;color:var(--wt-muted)}
 .wt-editor{flex:1;min-height:0;resize:none;border:0;outline:none;padding:16px 18px;background:transparent;color:var(--wt-ink);
 font:13.5px/1.85 ui-monospace,SFMono-Regular,Menlo,Consolas,"PingFang SC",monospace;tab-size:2}
 .wt-preview-scroll{flex:1;min-height:0;overflow:auto;padding:16px}
-.wt-paper{width:677px;max-width:100%;margin:0 auto;background:var(--wt-surface);border:1px solid var(--wt-border);
+.wt-paper{background:#fff!important;width:677px;max-width:100%;margin:0 auto;background:var(--wt-surface);border:1px solid var(--wt-border);
 border-radius:10px;padding:22px 26px;min-height:120px}
 .wt-empty{color:var(--wt-muted);font-size:13px;text-align:center;padding:60px 0}
 .wt-foot{flex:none;display:flex;align-items:center;gap:11px;padding:6px 14px;border-top:1px solid var(--wt-line);
@@ -994,6 +1068,7 @@ min-height:220px;color:var(--wt-faint);font-size:12.5px;text-align:center;paddin
 .wt-empty-title{font-size:13px;font-weight:600;color:var(--wt-muted)}
 .wt-empty-hint{max-width:260px;line-height:1.7;color:var(--wt-caption)}
 .wt-menu,.wt-help,.wt-ai-pop,.wt-style-pop,.wt-modal{box-shadow:var(--wt-elev-soft),inset 0 0 0 .5px var(--wt-border)}
+.wt-badge-bad{color:var(--dsw-alias-state-error,#f04438)}
 .wt-badge-btn{border:0;background:transparent;padding:0;font:inherit;color:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
 .wt-badge-btn:hover{color:var(--wt-ink)}
 .wt-ai-pop{position:absolute;left:14px;bottom:34px;z-index:6;width:min(560px,calc(100% - 28px));background:var(--wt-surface);
@@ -1109,7 +1184,9 @@ background:var(--wt-surface);color:var(--wt-ink);font-size:12.5px;padding:0 10px
 .wt-deco-del:hover{color:var(--dsw-alias-state-error,#f04438)}
 .wt-copy-tip{font-size:12px;color:var(--wt-muted);border-left:2px solid var(--wt-accent);padding-left:8px;
 white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
-@media (max-width:1240px){.wt-pane-preview{width:100%;max-width:none}.wt-body{flex-direction:column}.wt-pane-rail{width:100%;max-height:180px}}
+@media (max-width:1240px){
+  .wt-pane-preview{flex:1 1 auto;min-height:320px}
+  .wt-preview-scroll{height:100%;min-height:0}.wt-pane-preview{width:100%;max-width:none}.wt-body{flex-direction:column}.wt-pane-rail{width:100%;max-height:180px}}
 `
 
     // ---------------------------------------------------------------- 图标
@@ -1206,16 +1283,21 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
     }
 
     let saveTimer = 0
+    /** 700ms 防抖；返回 Promise<boolean>，让界面能显示"到底存没存上"。 */
     function saveStateSoon(snapshot) {
       if (saveTimer) clearTimeout(saveTimer)
-      saveTimer = setTimeout(() => {
-        saveTimer = 0
-        fetch(`${ROUTE}/state`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-wt-client': 'wechat-typeset' },
-          body: JSON.stringify(snapshot),
-        }).catch(() => {})
-      }, 700)
+      return new Promise((resolve) => {
+        saveTimer = setTimeout(() => {
+          saveTimer = 0
+          fetch(`${ROUTE}/state`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-wt-client': 'wechat-typeset' },
+            body: JSON.stringify(snapshot),
+          })
+            .then((response) => resolve(!!response && response.ok))
+            .catch(() => resolve(false))
+        }, 700)
+      })
     }
 
     // ---------------------------------------------------------------- 工作台
@@ -1237,7 +1319,8 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       })
       const [copied, setCopied] = useState('')
       const [loaded, setLoaded] = useState(false)
-      const [saving, setSaving] = useState(false)
+      const [saveState, setSaveState] = useState('idle') // idle | saving | saved | failed
+      const [quotaFull, setQuotaFull] = useState(false)
       const [onboarded, setOnboarded] = useState(true)
       // 顶部浮层同一时间只开一个：开新的会自动收起旧的
       const [pop, setPop] = useState('')
@@ -1347,7 +1430,14 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       useEffect(() => {
         const onKey = (event) => {
           if (event.key === 'Escape') {
-            if (pop) setPop('')
+            // 优先级：确认弹窗 > 其它浮层 > 关闭面板
+            if (ask) {
+              const resolve = ask.resolve
+              setAsk(null)
+              resolve(false)
+            } else if (clipConflict) setClipConflict(null)
+            else if (profileView) setProfileView(null)
+            else if (pop) setPop('')
             else closePanel()
             return
           }
@@ -1365,7 +1455,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         }
         document.addEventListener('keydown', onKey)
         return () => document.removeEventListener('keydown', onKey)
-      }, [pop, markdown])
+      }, [pop, markdown, ask, clipConflict, profileView])
 
       // 来自消息按钮的稿子：按钮已经把内容写进宿主，这里只管切到内存
       useEffect(
@@ -1395,7 +1485,13 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           if (!alive) return
           if (state) {
             const prefs = state.prefs || {}
-            if (typeof state.doc?.markdown === 'string' && state.doc.markdown !== '') setMarkdown(state.doc.markdown)
+            // 两处存储可能不同步：以 updatedAt 为准，别让旧的 state.json 覆盖更新的本地草稿
+            const localSnap = loadDrafts()
+            const localActive = localSnap.items.find((item) => item.id === localSnap.activeId)
+            const hostMarkdown = typeof state.doc?.markdown === 'string' ? state.doc.markdown : ''
+            const hostAt = typeof state.doc?.updatedAt === 'number' ? state.doc.updatedAt : 0
+            if (localActive && localActive.updatedAt > hostAt) setMarkdown(localActive.markdown)
+            else if (hostMarkdown) setMarkdown(hostMarkdown)
             if (typeof prefs.size === 'number' && prefs.size >= 12 && prefs.size <= 20) setSize(prefs.size)
             if (typeof prefs.palette === 'string' && prefs.palette) setPaletteId(prefs.palette)
             // 默认外观用「可爱风」：新用户一进来就看到成品，比空白页有说服力
@@ -1432,21 +1528,20 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       useEffect(() => {
         if (!loaded) return
         if (Date.now() < skipSaveUntil.current) return
-        setSaving(true)
+        setSaveState('saving')
         saveStateSoon({
           version: 1,
           prefs: { template: look ? look.id : '', size, palette: paletteId, onboarded },
           doc: { title: '', markdown, updatedAt: Date.now() },
-        })
+        }).then((ok) => setSaveState(ok ? 'saved' : 'failed'))
         const data = draftsRef.current
         if (data.activeId) {
           const items = data.items.map((item) => (item.id === data.activeId ? { ...item, markdown, updatedAt: Date.now() } : item))
           const next = { ...data, items }
           setDrafts(next)
-          saveDrafts(next)
+          setQuotaFull(!saveDrafts(next))
         }
-        const id = setTimeout(() => setSaving(false), 900)
-        return () => clearTimeout(id)
+        return undefined
       }, [markdown, look, size, paletteId, onboarded, loaded])
 
       const themeObj = useMemo(
@@ -1454,7 +1549,12 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         [size, paletteId, look, customPalette],
       )
 
-      const rendered = useMemo(() => renderArticle(markdown, themeObj), [markdown, themeObj])
+      // 解析是 O(n)~O(n^2)：超长正文先不渲染，避免打字卡死（复制/导出仍然可用）
+      const tooLong = markdown.length > 200000
+      const rendered = useMemo(
+        () => (tooLong ? { html: '', issues: [], error: t('tooLong') } : renderArticle(markdown, themeObj)),
+        [markdown, themeObj, tooLong],
+      )
       const volume = useMemo(() => measureOf(rendered.html), [rendered.html])
       const aiIssues = useMemo(() => aiSmell(markdown), [markdown])
       const images = useMemo(() => countImages(markdown), [markdown])
@@ -2596,7 +2696,11 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               h('button', { type: 'button', onClick: exportBackup }, t('export')),
               h('button', { type: 'button', onClick: () => { bakInput.current?.click(); setPop('') } }, t('import')),
               h('button', { type: 'button', onClick: exportHtml, disabled: !rendered.html }, t('exportHtml')),
-              h('button', { type: 'button', onClick: () => { commit(''); setLook(null); setPop('') } }, t('reset')),
+              h('button', { type: 'button', onClick: async () => {
+                  const proceed = await askConfirm({ title: t('clearDraft'), message: t('clearDraftConfirm'), primary: t('clearDraft'), danger: true })
+                  if (proceed) { commit(''); setLook(null) }
+                  setPop('')
+                } }, t('clearDraft')),
             )
           : null,
 
@@ -2931,7 +3035,17 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                           ),
                         )
                       : null,
-                  h('span', { className: 'wt-badge', key: 'save' }, saving ? t('saving') : t('saved')),
+                  h(
+                    'span',
+                    { className: saveState === 'failed' ? 'wt-badge wt-badge-bad' : 'wt-badge', key: 'save', title: quotaFull ? t('quotaHint') : '' },
+                    quotaFull
+                      ? t('quotaFull')
+                      : saveState === 'saving'
+                        ? t('saving')
+                        : saveState === 'failed'
+                          ? t('saveFailed')
+                          : t('saved'),
+                  ),
                 ],
         ),
       )

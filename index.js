@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path'
 export const name = 'dsh-wechat-tool'
 
 /** 与 package.json 对齐，只用于 /health 自证。 */
-const VERSION = '0.19.0'
+const VERSION = '0.20.0'
 
 const ROUTE_PATH = '/dsh-wechat-tool'
 const BODY_LIMIT = 4 * 1024 * 1024
@@ -106,6 +106,9 @@ function decodeEntities(input) {
  * 跨站的普通表单发不出自定义头，浏览器又会带上 Origin，挡住这两类就够本地场景。
  */
 function isTrusted(req) {
+  // 只服务本机：Host 必须是回环地址，否则 DNS rebinding 就能绕过 Origin==Host 的比较
+  const hostHeader = String(req.headers.host || '')
+  if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(hostHeader)) return false
   const origin = req.headers.origin || req.headers.referer
   if (origin) {
     try {
@@ -251,17 +254,27 @@ export function apply(ctx, rawConfig) {
         const timer = setTimeout(() => controller.abort(), 15000)
         const response = await fetch(target.toString(), {
           signal: controller.signal,
+          redirect: 'manual',
           headers: {
             'user-agent':
               'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
             accept: 'text/html,application/xhtml+xml',
           },
-        }).finally(() => clearTimeout(timer))
+        })
+        if (response.status >= 300 && response.status < 400) {
+          clearTimeout(timer)
+          sendJson(res, 502, { ok: false, error: 'redirect-not-allowed', message: '链接跳到了别处，已拒绝继续抓取' })
+          return
+        }
         if (!response.ok) {
+          clearTimeout(timer)
           sendJson(res, 502, { ok: false, error: 'fetch-failed', message: `HTTP ${response.status}` })
           return
         }
-        const html = (await response.text()).slice(0, 3_000_000)
+        // 读 body 也要有上限和超时：先整包 text() 再截断会被超大响应打爆宿主内存
+        const buffer = await response.arrayBuffer()
+        clearTimeout(timer)
+        const html = new TextDecoder('utf-8').decode(buffer.slice(0, 3_000_000))
         const article = extractWechatArticle(html)
         if (!article.text) {
           sendJson(res, 422, { ok: false, error: 'empty-article', message: '没找到正文（可能需要在浏览器里先打开过）' })

@@ -162,13 +162,13 @@
 
       // 图片 ![alt](src)
       if (src.indexOf('![', i) === i) {
-        m = /^!\[([^\]]*)\]\(\s*([^)\s]*)/.exec(rest);
+        m = /^!\[([^\]\n]{0,300})\]\(\s*([^)\s]{0,2000})/.exec(rest);
         if (m) { flush(); out.push({ t: 'img', alt: m[1], src: m[2] }); i += m[0].length + (rest[m[0].length] === ')' ? 1 : 0); continue; }
       }
 
       // 链接 [text](href)
       if (c === '[') {
-        m = /^\[([^\]]*)\]\(\s*([^)\s]*)/.exec(rest);
+        m = /^\[([^\]\n]{0,300})\]\(\s*([^)\s]{0,2000})/.exec(rest);
         if (m) { flush(); out.push({ t: 'link', href: m[2], c: parseInline(m[1]) }); i += m[0].length + (rest[m[0].length] === ')' ? 1 : 0); continue; }
       }
 

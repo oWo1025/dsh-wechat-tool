@@ -28,8 +28,8 @@ function stripMarkdown(text) {
   s = s.replace(/```[\s\S]*?```/g, ' ')
   s = s.replace(/`[^`\n]*`/g, ' ')
   // 图片整个去掉；链接只留文字
-  s = s.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-  s = s.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+  s = s.replace(/!\[[^\]\n]{0,300}\]\([^)\n]{0,2000}\)/g, ' ')
+  s = s.replace(/\[([^\]\n]{0,300})\]\([^)\n]{0,2000}\)/g, '$1')
   // 自定义行内语法 :color[@1:文字]: / :kv[@1:标签|值]: → 取最后一个冒号后的内容
   s = s.replace(/:[a-zA-Z]+\[([^\]]*)\]:/g, function (_all, inner) {
     var parts = String(inner).split(':')
@@ -108,7 +108,8 @@ function pickSamples(paragraphs) {
  * @returns 可读的风格指纹
  */
 function analyzeStyle(text) {
-  var src = stripMarkdown(text)
+  // 文风分析只需要代表性样本，限长 2 万字，避免长文把界面卡住
+  var src = stripMarkdown(String(text || '').slice(0, 20000))
   var sentences = splitSentences(src)
   var paragraphs = splitParagraphs(src)
   var local = { text: src, sentences: sentences, paragraphs: paragraphs }
