@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.0 — 每条回复一键导入
+
+### 新增
+
+- **每条助手回复底部的「排版」按钮**：点一下，该条消息的 Markdown 直接送进「公众号排版」工作台，
+  并自动切换到面板。
+
+  | 环节 | 怎么做的 |
+  |---|---|
+  | 按钮位置 | 插槽 `conversation.chat.assistant-actions`（和复制/点赞/分支同一排），来自 `dsh-client-ui-chat` |
+  | 拿到正文 | 插槽把 `useChat` 等钩子直接传给按钮，按 `messageId` 找到节点，再把 `blocks` 里 `kind === 'text'` 的块拼回 Markdown |
+  | 写入 | 先读 `/state`，已有内容时问「替换 / 追加」，再 POST 落盘 |
+  | 刷新面板 | 模块内 `bus` 事件通知已挂载的工作台；未挂载则面板打开时从 `/state` 读 |
+
+  验证记录：按 `messageId` 命中的路径是 `root.nodes.valuesCache[n].data.finalNode`，
+  `kind: 'assistant'`、`seq: 6270`、正文 884 字，行内 `**加粗**` 与反引号代码都被完整保留。
+
+### 修复
+
+- 宿主侧保留 `prefs.template`，否则「外观 = 模板」的选择在重启后会丢（需重启宿主半区才生效）。
+
 ## 0.4.3 — 三栏标题与图标 / 同步滚动
 
 - **元素栏加标题**：顶部固定一条「元素库」+ 叠层图标（`position:sticky`，滚动时始终可见）。

@@ -233,6 +233,7 @@ window.__ModuleLoader__.load({
         closeHint: '回到对话（Esc）',
         decoDivider: '分割线（自动补两侧线）',
         elementsLib: '元素库',
+        locate: '定位',
         syncOn: '同步滚动：开',
         syncOff: '同步滚动：关',
         templateDefault: '默认外观',
@@ -312,6 +313,7 @@ window.__ModuleLoader__.load({
         closeHint: 'Back to the conversation (Esc)',
         decoDivider: 'Divider (auto side lines)',
         elementsLib: 'Elements',
+        locate: 'Locate',
         syncOn: 'Sync scroll: on',
         syncOff: 'Sync scroll: off',
         templateDefault: 'Default look',
@@ -489,10 +491,24 @@ window.__ModuleLoader__.load({
       const found = []
       for (const rule of AI_RULES) {
         rule.re.lastIndex = 0
-        const hits = text.match(rule.re) || []
+        const hits = []
+        let match = rule.re.exec(text)
+        while (match && hits.length < 200) {
+          hits.push({ index: match.index, text: match[0] })
+          match = rule.re.exec(text)
+        }
         if (!hits.length) continue
         if (rule.threshold && hits.length <= rule.threshold) continue
-        found.push({ id: rule.id, label: rule.label, hint: rule.hint, count: hits.length })
+        const first = hits[0]
+        found.push({
+          id: rule.id,
+          label: rule.label,
+          hint: rule.hint,
+          count: hits.length,
+          index: first.index,
+          length: first.text.length,
+          sample: first.text.slice(0, 40),
+        })
       }
       const paragraphs = text
         .split(/\n{2,}/)
@@ -692,6 +708,19 @@ background:var(--wt-surface);border-bottom:1px solid var(--wt-line);color:var(--
 .wt-rail-title{font-size:12.5px;font-weight:650;letter-spacing:-.01em}
 .wt-pane-title{font-size:12px;font-weight:600;color:var(--wt-ink)}
 .wt-pane-head svg{color:var(--wt-muted);flex:none}
+.wt-badge-btn{border:0;background:transparent;padding:0;font:inherit;color:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+.wt-badge-btn:hover{color:var(--wt-ink)}
+.wt-ai-pop{position:absolute;left:14px;bottom:34px;z-index:6;width:min(560px,calc(100% - 28px));background:var(--wt-surface);
+border:1px solid var(--wt-line);border-radius:12px;box-shadow:0 14px 36px -16px rgba(0,0,0,.3);padding:10px 12px}
+.wt-ai-pop-title{font-size:12px;font-weight:650;color:var(--wt-ink);margin-bottom:6px}
+.wt-ai-row{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:12px;line-height:1.5;border-top:1px solid var(--wt-border)}
+.wt-ai-row:first-of-type{border-top:0}
+.wt-ai-label{flex:none;color:var(--dsw-alias-state-warning,#f79009);font-weight:600}
+.wt-ai-sample{flex:none;color:var(--wt-ink);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wt-ai-hint{flex:1;min-width:0;color:var(--wt-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wt-ai-locate{flex:none;height:22px;padding:0 8px;border-radius:6px;border:1px solid var(--wt-line);background:transparent;
+color:var(--wt-ink);font-size:11.5px;cursor:pointer}
+.wt-ai-locate:hover{border-color:var(--wt-accent);color:var(--wt-accent)}
 .wt-custom-deco{display:inline-flex;align-items:center;gap:2px}
 .wt-deco-del{border:0;background:transparent;color:var(--wt-muted);cursor:pointer;font-size:12px;line-height:1;padding:2px 3px;border-radius:4px}
 .wt-deco-del:hover{color:var(--dsw-alias-state-error,#f04438)}
@@ -793,6 +822,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [decoMode, setDecoMode] = useState('block')
       const [notice, setNotice] = useState('')
       const [syncScroll, setSyncScroll] = useState(true)
+      const [aiOpen, setAiOpen] = useState(false)
       const previewRef = useRef(null)
       const syncing = useRef(false)
       const taRef = useRef(null)
@@ -1533,6 +1563,39 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           ),
         ),
 
+        aiOpen && aiIssues.length
+          ? h(
+              'div',
+              { className: 'wt-ai-pop' },
+              h('div', { className: 'wt-ai-pop-title' }, t('aiTitle')),
+              aiIssues.map((issue, index) =>
+                h(
+                  'div',
+                  { className: 'wt-ai-row', key: `ai${index}` },
+                  h('span', { className: 'wt-ai-label' }, issue.label),
+                  h('span', { className: 'wt-ai-sample' }, `「${issue.sample}」`),
+                  h('span', { className: 'wt-ai-hint' }, issue.hint),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'wt-ai-locate',
+                      onClick: () => {
+                        const el = taRef.current
+                        if (!el || typeof issue.index !== 'number') return
+                        el.focus()
+                        el.setSelectionRange(issue.index, issue.index + (issue.length || 1))
+                        const ratio = issue.index / Math.max(1, markdown.length)
+                        el.scrollTop = ratio * (el.scrollHeight - el.clientHeight)
+                      },
+                    },
+                    t('locate'),
+                  ),
+                ),
+              ),
+            )
+          : null,
+
         h(
           'div',
           { className: 'wt-foot' },
@@ -1558,12 +1621,21 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                     h('span', { className: issueCount ? 'wt-dot wt-dot-warn' : 'wt-dot' }),
                     issueCount ? t('issueCount', issueCount) : t('noIssues'),
                   ),
-                  h(
-                    'span',
-                    { className: 'wt-badge', key: 'ai', title: aiIssues.map((i) => i.label).join(' · ') },
-                    h('span', { className: aiIssues.length ? 'wt-dot wt-dot-warn' : 'wt-dot' }),
-                    aiIssues.length ? t('aiCount', aiIssues.length) : t('aiClean'),
-                  ),
+                    aiIssues.length
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'wt-badge wt-badge-btn',
+                            key: 'ai',
+                            onClick: () => setAiOpen((v) => !v),
+                            title: aiIssues.map((i) => i.label).join(' · '),
+                          },
+                          h('span', { className: 'wt-dot wt-dot-warn' }),
+                          t('aiCount', aiIssues.length),
+                          h('span', { style: { fontSize: 10, marginLeft: 2 } }, aiOpen ? '▾' : '▸'),
+                        )
+                      : h('span', { className: 'wt-badge', key: 'ai' }, h('span', { className: 'wt-dot' }), t('aiClean')),
                   images ? h('span', { className: 'wt-badge', key: 'img' }, h('span', { className: 'wt-dot wt-dot-warn' }), t('imgHint', images)) : null,
                   h('div', { className: 'wt-spacer', key: 'sp' }),
                   issueCount
@@ -1597,6 +1669,50 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       } catch {
         return []
       }
+    }
+
+    /** 仿宿主的深色圆角 tooltip：约 120ms 延迟，固定定位，移开即消。 */
+    function Tip(props) {
+      const [pos, setPos] = React.useState(null)
+      const timer = React.useRef(0)
+      const show = (event) => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        window.clearTimeout(timer.current)
+        timer.current = window.setTimeout(() => setPos({ x: rect.left + rect.width / 2, y: rect.top }), 120)
+      }
+      const hide = () => {
+        window.clearTimeout(timer.current)
+        setPos(null)
+      }
+      return React.createElement(
+        'span',
+        { style: { display: 'inline-flex' }, onMouseEnter: show, onMouseLeave: hide, onMouseDown: hide },
+        props.children,
+        pos
+          ? React.createElement(
+              'span',
+              {
+                style: {
+                  position: 'fixed',
+                  left: pos.x,
+                  top: pos.y - 8,
+                  transform: 'translate(-50%,-100%)',
+                  background: 'rgba(28,32,38,.95)',
+                  color: '#fff',
+                  fontSize: 11.5,
+                  lineHeight: 1.5,
+                  padding: '4px 8px',
+                  borderRadius: 6,
+                  whiteSpace: 'nowrap',
+                  pointerEvents: 'none',
+                  zIndex: 10000,
+                  boxShadow: '0 8px 20px -10px rgba(0,0,0,.5)',
+                },
+              },
+              props.label,
+            )
+          : null,
+      )
     }
 
     /** ---------------------------------------------------------------
@@ -1690,57 +1806,235 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
     }
 
     function AssistantImportAction(props) {
-      const [done, setDone] = React.useState(false)
+      const [dialog, setDialog] = React.useState(null)
+      const [busy, setBusy] = React.useState(false)
       const chatSnap = typeof props.useChat === 'function' ? props.useChat((state) => state) : null
       const messageId = props && props.messageId ? String(props.messageId) : ''
+      const zh = currentLang() === 'zh'
 
-      const onClick = async () => {
+      const extract = () => {
         const node = chatSnap && messageId ? findAssistantNode(chatSnap, messageId) : null
-        const markdown = node ? blocksToMarkdown(node.blocks) : ''
-        await sendDraftToPanel(markdown)
-        setDone(true)
-        setTimeout(() => setDone(false), 2200)
+        return node ? blocksToMarkdown(node.blocks) : ''
       }
 
+      const readState = async () => {
+        try {
+          const response = await fetch(`${ROUTE}/state`)
+          const body = await response.json()
+          return body && body.ok ? body.value : null
+        } catch {
+          return null
+        }
+      }
+
+      const writeDraft = async (markdown) => {
+        const state = await readState()
+        try {
+          await fetch(`${ROUTE}/state`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              version: 1,
+              prefs: (state && state.prefs) || {},
+              doc: { title: '', markdown, updatedAt: Date.now() },
+            }),
+          })
+        } catch (error) {
+          console.error('[dsh-wechat-typeset] 写入失败：', error)
+        }
+        bus.emit({ markdown })
+      }
+
+      const openPanel = () => {
+        try {
+          if (layoutApi && typeof layoutApi.selectPanel === 'function') layoutApi.selectPanel(PANEL_ID)
+        } catch (error) {
+          console.error('[dsh-wechat-typeset] 打开工作台失败：', error)
+        }
+      }
+
+      const onClick = async () => {
+        const markdown = extract()
+        if (!markdown.trim()) {
+          if (typeof window.alert === 'function') window.alert(zh ? '这条消息里没有可导入的正文' : 'No importable text in this message')
+          return
+        }
+        const state = await readState()
+        const existing = state && state.doc && typeof state.doc.markdown === 'string' ? state.doc.markdown : ''
+        if (!existing.trim()) {
+          await writeDraft(markdown)
+          openPanel()
+          return
+        }
+        setDialog({ markdown, existing })
+      }
+
+      const choose = async (action) => {
+        const current = dialog
+        if (!current) return
+        setBusy(true)
+        try {
+          if (action === 'replace') await writeDraft(current.markdown)
+          else if (action === 'append') await writeDraft(`${current.existing.trimEnd()}\n\n${current.markdown}`)
+          setDialog(null)
+          openPanel()
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const btnBase = {
+        height: 30,
+        padding: '0 13px',
+        borderRadius: 8,
+        fontSize: 12.5,
+        cursor: 'pointer',
+        fontFamily: 'inherit',
+      }
+      const btnPrimary = {
+        ...btnBase,
+        border: 0,
+        background: 'var(--dsw-alias-brand-primary-new-color,var(--dsw-alias-brand-primary,#4d6bfe))',
+        color: '#fff',
+        fontWeight: 600,
+      }
+      const btnGhost = {
+        ...btnBase,
+        border: '1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12))',
+        background: 'transparent',
+        color: 'inherit',
+      }
+
+      const dialogNode = dialog
+        ? React.createElement(
+            'div',
+            {
+              onClick: () => setDialog(null),
+              style: {
+                position: 'fixed',
+                inset: 0,
+                zIndex: 9998,
+                background: 'rgba(15,17,20,.32)',
+                display: 'grid',
+                placeItems: 'center',
+              },
+            },
+            React.createElement(
+              'div',
+              {
+                onClick: (event) => event.stopPropagation(),
+                role: 'dialog',
+                'aria-modal': 'true',
+                style: {
+                  width: 380,
+                  background: 'var(--dsw-alias-bg-layer-2,#fff)',
+                  color: 'var(--dsw-alias-label-primary,#1f2328)',
+                  border: '1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.08))',
+                  borderRadius: 'var(--dsw-radius-lg,16px)',
+                  boxShadow: 'var(--dsw-elevation-panel,0 18px 48px -20px rgba(0,0,0,.35))',
+                  padding: '16px 18px 14px',
+                  font: '13px/1.6 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif',
+                },
+              },
+              React.createElement(
+                'div',
+                { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 } },
+                React.createElement('div', { style: { fontSize: 14, fontWeight: 650 } }, zh ? '导入到公众号排版' : 'Import into WeChat typesetting'),
+                React.createElement('div', { style: { flex: 1 } }),
+                React.createElement(
+                  'button',
+                  {
+                    type: 'button',
+                    onClick: () => setDialog(null),
+                    'aria-label': zh ? '关闭' : 'Close',
+                    style: {
+                      width: 22,
+                      height: 22,
+                      border: 0,
+                      background: 'transparent',
+                      color: 'var(--dsw-alias-label-secondary,#667085)',
+                      cursor: 'pointer',
+                      borderRadius: 6,
+                      fontSize: 15,
+                      lineHeight: 1,
+                      fontFamily: 'inherit',
+                    },
+                  },
+                  '×',
+                ),
+              ),
+              React.createElement(
+                'div',
+                { style: { color: 'var(--dsw-alias-label-secondary,#667085)', marginBottom: 14 } },
+                zh
+                  ? `工作台里已有 ${dialog.existing.length} 字，这条消息 ${dialog.markdown.length} 字。`
+                  : `The workbench has ${dialog.existing.length} characters; this message has ${dialog.markdown.length}.`,
+              ),
+              React.createElement(
+                'div',
+                { style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
+                React.createElement('button', { type: 'button', disabled: busy, onClick: () => choose('replace'), style: btnPrimary }, zh ? '替换原文' : 'Replace'),
+                React.createElement('button', { type: 'button', disabled: busy, onClick: () => choose('append'), style: btnGhost }, zh ? '追加文本' : 'Append'),
+                React.createElement('button', { type: 'button', disabled: busy, onClick: () => choose('cancel'), style: btnGhost }, zh ? '取消' : 'Cancel'),
+              ),
+              React.createElement(
+                'div',
+                { style: { marginTop: 10, fontSize: 11.5, color: 'var(--dsw-alias-label-caption,#98a2b3)' } },
+                zh
+                  ? '「取消」不改内容，只打开工作台；点 × 或空白处则留在对话里。'
+                  : 'Cancel keeps the draft and opens the workbench; × or the backdrop closes this dialog.',
+              ),
+            ),
+          )
+        : null
+
       return React.createElement(
-        'button',
-        {
-          type: 'button',
-          onClick,
-          title: done ? '已送到公众号排版' : '导入到公众号排版',
-          'aria-label': '导入到公众号排版',
-          style: {
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: 24,
-            height: 24,
-            padding: 0,
-            border: 0,
-            background: 'transparent',
-            color: 'inherit',
-            opacity: 0.75,
-            cursor: 'pointer',
-            borderRadius: 6,
-          },
-        },
+        React.Fragment,
+        null,
         React.createElement(
-          'svg',
-          {
-            width: 16,
-            height: 16,
-            viewBox: '0 0 24 24',
-            fill: 'none',
-            stroke: 'currentColor',
-            strokeWidth: 1.7,
-            strokeLinecap: 'round',
-            strokeLinejoin: 'round',
-            'aria-hidden': 'true',
-          },
-          React.createElement('rect', { x: 3.8, y: 2.8, width: 11.4, height: 18.4, rx: 2.4 }),
-          React.createElement('path', { d: 'M6.6 7.4h5.4M6.6 10.6h5.4M6.6 13.8h3' }),
-          React.createElement('path', { d: 'M17.2 9.2l2.3 2.3-4.7 4.7-2.5.4.4-2.5z' }),
+          Tip,
+          { label: zh ? '导入到公众号排版' : 'Import into WeChat typesetting' },
+          React.createElement(
+            'button',
+            {
+              type: 'button',
+              onClick,
+              'aria-label': zh ? '导入到公众号排版' : 'Import into WeChat typesetting',
+              style: {
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 24,
+                height: 24,
+                padding: 0,
+                border: 0,
+                background: 'transparent',
+                color: 'inherit',
+                opacity: 0.75,
+                cursor: 'pointer',
+                borderRadius: 6,
+              },
+            },
+            React.createElement(
+              'svg',
+              {
+                width: 16,
+                height: 16,
+                viewBox: '0 0 24 24',
+                fill: 'none',
+                stroke: 'currentColor',
+                strokeWidth: 1.7,
+                strokeLinecap: 'round',
+                strokeLinejoin: 'round',
+                'aria-hidden': 'true',
+              },
+              React.createElement('rect', { x: 3.8, y: 2.8, width: 11.4, height: 18.4, rx: 2.4 }),
+              React.createElement('path', { d: 'M6.6 7.4h5.4M6.6 10.6h5.4M6.6 13.8h3' }),
+              React.createElement('path', { d: 'M17.2 9.2l2.3 2.3-4.7 4.7-2.5.4.4-2.5z' }),
+            ),
+          ),
         ),
+        dialogNode,
       )
     }
 
