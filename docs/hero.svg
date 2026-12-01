@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-label="公众号排版：侧边栏工作台">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f7f8fa"/>
+      <stop offset="1" stop-color="#eef1f6"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#4d6bfe"/>
+      <stop offset="1" stop-color="#7a5cff"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="360" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1200" height="4" fill="url(#accent)"/>
+
+  <!-- 左侧元素栏 -->
+  <rect x="72" y="76" width="196" height="212" rx="14" fill="#ffffff" stroke="#e3e7ef"/>
+  <rect x="88" y="92" width="60" height="7" rx="3.5" fill="#c8cfdb"/>
+  <g fill="#eef1f6">
+    <rect x="88" y="112" width="164" height="22" rx="6"/>
+    <rect x="88" y="140" width="164" height="22" rx="6"/>
+    <rect x="88" y="168" width="164" height="22" rx="6"/>
+    <rect x="88" y="196" width="164" height="22" rx="6"/>
+  </g>
+  <rect x="88" y="112" width="164" height="22" rx="6" fill="#e8ecff"/>
+  <rect x="88" y="112" width="4" height="22" rx="2" fill="#4d6bfe"/>
+
+  <!-- 中间编辑区 -->
+  <rect x="292" y="76" width="360" height="212" rx="14" fill="#ffffff" stroke="#e3e7ef"/>
+  <rect x="308" y="92" width="46" height="7" rx="3.5" fill="#c8cfdb"/>
+  <g fill="#e6eaf2">
+    <rect x="308" y="116" width="300" height="9" rx="4.5"/>
+    <rect x="308" y="134" width="268" height="9" rx="4.5"/>
+    <rect x="308" y="152" width="292" height="9" rx="4.5"/>
+    <rect x="308" y="170" width="214" height="9" rx="4.5"/>
+    <rect x="308" y="188" width="256" height="9" rx="4.5"/>
+    <rect x="308" y="206" width="180" height="9" rx="4.5"/>
+    <rect x="308" y="224" width="240" height="9" rx="4.5"/>
+  </g>
+  <rect x="308" y="116" width="86" height="9" rx="4.5" fill="#b9c6ff"/>
+
+  <!-- 右侧预览 -->
+  <rect x="676" y="62" width="300" height="240" rx="20" fill="#ffffff" stroke="#e3e7ef"/>
+  <rect x="704" y="86" width="150" height="12" rx="6" fill="#2b2f38"/>
+  <rect x="704" y="108" width="244" height="7" rx="3.5" fill="#e6eaf2"/>
+  <rect x="704" y="122" width="228" height="7" rx="3.5" fill="#e6eaf2"/>
+  <rect x="704" y="146" width="244" height="34" rx="8" fill="#fff4f0" stroke="#ffd9c9"/>
+  <rect x="716" y="158" width="120" height="8" rx="4" fill="#f0a67e"/>
+  <rect x="704" y="192" width="244" height="7" rx="3.5" fill="#e6eaf2"/>
+  <rect x="704" y="206" width="196" height="7" rx="3.5" fill="#e6eaf2"/>
+  <circle cx="716" cy="240" r="9" fill="#ffe3d4"/>
+  <rect x="734" y="236" width="120" height="8" rx="4" fill="#e6eaf2"/>
+
+  <!-- 标题 -->
+  <text x="1010" y="150" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="42" font-weight="700" fill="#1f2328" text-anchor="end">公众号排版</text>
+  <text x="1010" y="188" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="17" fill="#667085" text-anchor="end">Markdown 进去，全内联样式富文本出来</text>
+  <text x="1010" y="216" font-family="ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace" font-size="14" fill="#4d6bfe" text-anchor="end">dsh-wechat-typeset</text>
+</svg>
