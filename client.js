@@ -2905,6 +2905,8 @@ function buildStylePrompt(profile, target) {
         closeHint: '回到对话（Esc）',
         decoDivider: '分割线（自动补两侧线）',
         emptyTitle: '左边写，右边看',
+        empty: '粘贴或写 Markdown，右侧会实时预览成品效果',
+        weekLabels: '一,二,三,四,五,六,日',
         elementsLib: '元素库',
         locate: '定位',
         draft: '文稿',
@@ -3036,6 +3038,8 @@ function buildStylePrompt(profile, target) {
         closeHint: 'Back to the conversation (Esc)',
         decoDivider: 'Divider (auto side lines)',
         emptyTitle: 'Write left, preview right',
+        empty: 'Paste or write Markdown — the right side previews the result live',
+        weekLabels: 'M,T,W,T,F,S,S',
         elementsLib: 'Elements',
         locate: 'Locate',
         draft: 'Draft',
@@ -3796,8 +3800,6 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       )
     }
 
-    const WEEK_LABELS = ['一', '二', '三', '四', '五', '六', '日']
-
     /** 排期：日历。 */
     function IconCalendar(props) {
       const size = (props && props.size) || 15
@@ -4552,6 +4554,8 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           exportedAt: new Date().toISOString(),
           prefs: { template: look ? look.id : '', size, palette: paletteId, onboarded },
           doc: { markdown },
+          drafts: draftsRef.current,
+          customPalette,
           customDecorations: safeCustomList(),
           styleProfiles: styles,
         }
@@ -4584,6 +4588,33 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             if (typeof prefs.template === 'string' && prefs.template) {
               const tpl = templateList().find((item) => item.id === prefs.template)
               if (tpl) setLook(tpl)
+            }
+            if (data.drafts && Array.isArray(data.drafts.items)) {
+              const items = data.drafts.items
+                .filter((item) => item && typeof item.id === 'string')
+                .slice(0, 40)
+                .map((item) => ({
+                  id: item.id,
+                  name: String(item.name || '文稿').slice(0, 40),
+                  markdown: typeof item.markdown === 'string' ? item.markdown.slice(0, 400000) : '',
+                  updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : Date.now(),
+                  date: typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : '',
+                }))
+              const activeId = items.some((item) => item.id === data.drafts.activeId)
+                ? data.drafts.activeId
+                : items[0]
+                  ? items[0].id
+                  : ''
+              const restored = { activeId, items }
+              setDrafts(restored)
+              saveDrafts(restored)
+            }
+            if (Array.isArray(data.customPalette) && data.customPalette.length) {
+              const colors = data.customPalette.map((c) => parseColor(c)).filter(Boolean).slice(0, 6)
+              if (colors.length) {
+                setCustomPalette(colors)
+                saveCustomPalette(colors)
+              }
             }
             if (Array.isArray(data.styleProfiles)) {
               const restored = data.styleProfiles.filter((item) => item && item.id && item.stats).slice(0, 12)
@@ -4896,7 +4927,9 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               h(
                 'div',
                 { className: 'wt-cal-week' },
-                WEEK_LABELS.map((label) => h('span', { key: label }, label)),
+                t('weekLabels')
+                  .split(',')
+                  .map((label, index) => h('span', { key: `${index}-${label}` }, label)),
               ),
               h(
                 'div',
