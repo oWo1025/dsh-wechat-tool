@@ -195,7 +195,7 @@ const rawSvg = '<svg width="120" height="24" viewBox="0 0 120 24"><path d="M10 1
 const styleCtx = vm.createContext({ console })
 vm.runInContext(
   fs.readFileSync(path.join(ROOT, 'src', 'style.js'), 'utf8') +
-    '\n;globalThis.__analyze = analyzeStyle; globalThis.__prompt = buildStylePrompt;',
+    '\n;globalThis.__analyze = analyzeStyle; globalThis.__strip = stripMarkdown; globalThis.__prompt = buildStylePrompt;',
   styleCtx,
   { filename: 'style.js' },
 )
@@ -212,6 +212,34 @@ ok('style: 抽到样本', Array.isArray(stats.samples) && stats.samples.length >
 const stylePrompt = styleCtx.__prompt({ name: 't', stats }, '待改写正文')
 ok('style: prompt 含约束与正文', stylePrompt.includes('必须遵守') && stylePrompt.includes('待改写正文'), String(stylePrompt.length))
 ok('style: prompt 含样本', stylePrompt.includes('样本 1'), '')
+
+
+// Markdown 清洗：格式符号不能污染文风统计
+const rawMd = [
+  '# 一级标题',
+  '',
+  '这里有**加粗**、*斜体*、~~删除~~、==高亮==，还有[链接文字](https://example.com)。',
+  '',
+  '::: tip',
+  '容器里的提示文字',
+  ':::',
+  '',
+  '| 列一 | 列二 |',
+  '| --- | --- |',
+  '| 值 | 值 |',
+  '',
+  '- 列表项',
+  '',
+  '> 引用一句话',
+  '',
+  ':color[@1:彩色文字]:',
+].join('\n')
+const stripped = styleCtx.__strip(rawMd)
+ok('style: 去掉井号与强调符', !/[#*]/.test(stripped), JSON.stringify(stripped.slice(0, 40)))
+ok('style: 链接只留文字', stripped.includes('链接文字') && !stripped.includes('https://'), '')
+ok('style: 去掉容器标记与表格竖线', !stripped.includes(':::') && !stripped.includes('|'), '')
+ok('style: 自定义语法解包', stripped.includes('彩色文字'), '')
+ok('style: 保留正文', stripped.includes('加粗') && stripped.includes('列表项') && stripped.includes('引用一句话'), '')
 
 console.log(`\n${failures === 0 ? 'ALL PASS' : failures + ' FAILED'}`)
 process.exit(failures === 0 ? 0 : 1)

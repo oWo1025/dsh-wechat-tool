@@ -16,6 +16,52 @@ var STYLE_MARKERS = [
   '先说结论', '先说结论', '举个例子', '比如', '例如', '像',
 ]
 
+
+/**
+ * 去掉 Markdown 的格式符号，只留正文。
+ * 样本里混着 `**`、`#`、`|`、`::: tip` 这些符号会污染句长和标点统计，
+ * 所以分析前先洗一遍；抽出来的 few-shot 样本也用它。
+ */
+function stripMarkdown(text) {
+  var s = String(text || '')
+  // 代码块与行内代码：代码不是"文风"，整段剔除
+  s = s.replace(/```[\s\S]*?```/g, ' ')
+  s = s.replace(/`[^`\n]*`/g, ' ')
+  // 图片整个去掉；链接只留文字
+  s = s.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+  s = s.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+  // 自定义行内语法 :color[@1:文字]: / :kv[@1:标签|值]: → 取最后一个冒号后的内容
+  s = s.replace(/:[a-zA-Z]+\[([^\]]*)\]:/g, function (_all, inner) {
+    var parts = String(inner).split(':')
+    return parts[parts.length - 1].replace(/\|/g, ' ')
+  })
+  // 容器标记（::: tip / ::: deco xxx / :::）
+  s = s.replace(/^[ \t]*:::[^\n]*$/gm, ' ')
+  // 标题井号、列表符号、引用符
+  s = s.replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
+  s = s.replace(/^[ \t]*[-*+][ \t]+/gm, '')
+  s = s.replace(/^[ \t]*\d+[.)][ \t]+/gm, '')
+  s = s.replace(/^[ \t]*>[ \t]?/gm, '')
+  // 表格：分隔行整行去掉，其余把竖线换成空格
+  s = s.replace(/^[ \t]*\|?[\s:|-]{3,}\|?[ \t]*$/gm, ' ')
+  s = s.replace(/\|/g, ' ')
+  // 分割线
+  s = s.replace(/^[ \t]*(-{3,}|\*{3,}|_{3,})[ \t]*$/gm, ' ')
+  // 强调与高亮
+  s = s.replace(/(\*\*|__)([\s\S]*?)\1/g, '$2')
+  s = s.replace(/(\*|_)([\s\S]*?)\1/g, '$2')
+  s = s.replace(/~~([\s\S]*?)~~/g, '$1')
+  s = s.replace(/==([\s\S]*?)==/g, '$1')
+  // 残余 HTML 标签
+  s = s.replace(/<[^>]+>/g, ' ')
+  // HTML 实体
+  s = s.replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+  s = s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+  s = s.replace(/[ \t]+\n/g, '\n')
+  s = s.replace(/\n{3,}/g, '\n\n')
+  return s.trim()
+}
+
 /** 切句：中文句末标点 + 换行。 */
 function splitSentences(text) {
   return String(text || '')
@@ -62,7 +108,7 @@ function pickSamples(paragraphs) {
  * @returns 可读的风格指纹
  */
 function analyzeStyle(text) {
-  var src = String(text || '')
+  var src = stripMarkdown(text)
   var sentences = splitSentences(src)
   var paragraphs = splitParagraphs(src)
   var local = { text: src, sentences: sentences, paragraphs: paragraphs }

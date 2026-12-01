@@ -242,6 +242,9 @@ window.__ModuleLoader__.load({
         styleHint: '导入 1–5 篇你写过的文章（.md / .txt），只统计可解释的指标：句长、段长、人称、惯用词、标点密度、开头结尾习惯。生成改写指令后复制，粘到对话里让 Agent 按这个语气改。',
         styleEmpty: '还没有档案。先导入一两篇你自己写的文章。',
         styleUse: '生成改写指令',
+        styleFromDraft: '用当前文稿',
+        styleLinkHint: '粘贴公众号文章链接（mp.weixin.qq.com）',
+        styleLinkRead: '读取',
         styleSentences: '句',
         styleAvg: '平均',
         styleChars: '字/句',
@@ -331,6 +334,9 @@ window.__ModuleLoader__.load({
         styleHint: 'Import 1–5 articles you wrote (.md / .txt). Only explainable metrics are measured: sentence and paragraph length, pronouns, habitual words, punctuation density, opening and closing habits.',
         styleEmpty: 'No profile yet. Import one or two of your own articles.',
         styleUse: 'Build rewrite prompt',
+        styleFromDraft: 'Use current draft',
+        styleLinkHint: 'Paste a WeChat article link (mp.weixin.qq.com)',
+        styleLinkRead: 'Fetch',
         styleSentences: 'sentences',
         styleAvg: 'avg',
         styleChars: 'chars/sentence',
@@ -788,6 +794,11 @@ color:var(--wt-ink);font-size:11.5px;cursor:pointer}
 .wt-style-del{flex:none;border:0;background:transparent;color:var(--wt-muted);cursor:pointer;font-size:13px;line-height:1;padding:2px 4px;border-radius:4px}
 .wt-style-del:hover{color:var(--dsw-alias-state-error,#f04438)}
 .wt-style-empty{font-size:12px;color:var(--wt-muted);padding:8px 0}
+.wt-style-actions{display:flex;gap:8px;margin-bottom:8px}
+.wt-style-link{display:flex;gap:8px;margin-bottom:8px}
+.wt-input{flex:1;min-width:0;height:28px;border-radius:8px;border:1px solid var(--wt-line);
+background:var(--wt-surface);color:var(--wt-ink);font-size:12.5px;padding:0 10px;outline:none;font-family:inherit}
+.wt-input:focus-visible{border-color:var(--wt-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--wt-accent) 14%,transparent)}
 .wt-custom-deco{display:inline-flex;align-items:center;gap:2px}
 .wt-deco-del{border:0;background:transparent;color:var(--wt-muted);cursor:pointer;font-size:12px;line-height:1;padding:2px 3px;border-radius:4px}
 .wt-deco-del:hover{color:var(--dsw-alias-state-error,#f04438)}
@@ -892,6 +903,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [aiOpen, setAiOpen] = useState(false)
       const [styleOpen, setStyleOpen] = useState(false)
       const [styles, setStyles] = useState(() => loadStyles())
+      const [linkUrl, setLinkUrl] = useState('')
       const styleInput = useRef(null)
       const previewRef = useRef(null)
       const syncing = useRef(false)
@@ -1116,6 +1128,67 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           }
           reader.readAsText(file, 'utf-8')
         })
+      }
+
+      /** 直接拿当前文稿当样本学一份（Markdown 符号在分析前会被洗掉）。 */
+      const learnFromDraft = () => {
+        const zh = currentLang() === 'zh'
+        if (!markdown.trim()) {
+          flash(zh ? '文稿是空的' : 'Draft is empty')
+          return
+        }
+        const profile = {
+          id: 's' + Date.now().toString(36),
+          name: zh ? '当前文稿' : 'Current draft',
+          createdAt: Date.now(),
+          samples: 1,
+          stats: analyzeStyle(markdown),
+        }
+        const next = [profile, ...styles].slice(0, 12)
+        setStyles(next)
+        saveStyles(next)
+        flash(zh ? '已按当前文稿学习' : 'Learned from the current draft')
+      }
+
+      /** 读公众号链接：宿主侧抓取（浏览器端会被 CORS 挡住），失败给出原因。 */
+      const fetchFromLink = async () => {
+        const zh = currentLang() === 'zh'
+        const url = String(linkUrl || '').trim()
+        if (!/^https?:\/\//i.test(url)) {
+          flash(zh ? '先填一个 http(s) 链接' : 'Enter an http(s) link first')
+          return
+        }
+        flash(zh ? '正在读取…' : 'Fetching…')
+        try {
+          const response = await fetch(`${ROUTE}/fetch`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ url }),
+          })
+          const body = await response.json()
+          if (!body || body.ok !== true) {
+            flash(String(body?.message || body?.error || 'fetch-failed'))
+            return
+          }
+          const text = String(body.value?.text || '')
+          if (!text.trim()) {
+            flash(zh ? '没取到正文' : 'No article text found')
+            return
+          }
+          if (markdown.trim() && typeof window.confirm === 'function') {
+            const replace = window.confirm(
+              zh ? `文稿已有 ${markdown.length} 字。\n\n确定 = 替换\n取消 = 追加到末尾` : 'Replace or append?',
+            )
+            setMarkdown(replace ? text : `${markdown.trimEnd()}\n\n${text}`)
+          } else {
+            setMarkdown(text)
+          }
+          setLinkUrl('')
+          flash(zh ? `已读入 ${text.length} 字` : `Imported ${text.length} chars`)
+        } catch (error) {
+          console.error('[dsh-wechat-typeset] 读取链接失败：', error)
+          flash(zh ? '读取失败' : 'Fetch failed')
+        }
       }
 
       /** 用某份档案生成改写 prompt，复制到剪贴板（面板拿不到 composer，复制最稳）。 */
@@ -1494,6 +1567,25 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                 h('span', { className: 'wt-style-title' }, t('styleTitle')),
                 h('div', { className: 'wt-spacer' }),
                 h('button', { type: 'button', className: 'wt-btn', onClick: () => styleInput.current?.click() }, t('styleLearn')),
+              ),
+              h(
+                'div',
+                { className: 'wt-style-actions' },
+                h('button', { type: 'button', className: 'wt-btn', onClick: learnFromDraft }, t('styleFromDraft')),
+              ),
+              h(
+                'div',
+                { className: 'wt-style-link' },
+                h('input', {
+                  className: 'wt-input',
+                  value: linkUrl,
+                  placeholder: t('styleLinkHint'),
+                  onChange: (event) => setLinkUrl(event.target.value),
+                  onKeyDown: (event) => {
+                    if (event.key === 'Enter') fetchFromLink()
+                  },
+                }),
+                h('button', { type: 'button', className: 'wt-btn', onClick: fetchFromLink }, t('styleLinkRead')),
               ),
               h('div', { className: 'wt-style-hint' }, t('styleHint')),
               h('input', {
