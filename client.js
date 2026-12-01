@@ -2469,7 +2469,7 @@ function pickSamples(paragraphs) {
     .slice()
     .sort(function (a, b) { return Math.abs(a.length - median) - Math.abs(b.length - median) })
     .slice(0, 3)
-    .map(function (p) { return p.slice(0, 220) })
+    .map(function (p) { return p.slice(0, 150) })
 }
 
 /**
@@ -2525,8 +2525,50 @@ function analyzeStyle(text) {
     question: /[？?]/.test(lastPara),
   }
 
+  // 确定程度：留余地 vs 直接下判断
+  var hedges = countMatches(src, /(可能|也许|大概|或许|似乎|不一定|应该是|我觉得|我感觉)/g)
+  var asserts = countMatches(src, /(就是|一定|必须|肯定|本质上|说白了就是|一定是)/g)
+
+  // 中英混排：英文词数量，以及中文与英文之间是否留空格
+  var latinWords = countMatches(src, /[A-Za-z][A-Za-z0-9+#.-]*/g)
+  var mixedTight = countMatches(src, /[\u4e00-\u9fa5][A-Za-z]/g)
+  var mixedSpaced = countMatches(src, /[\u4e00-\u9fa5] [A-Za-z]/g)
+
+  // 数字写法：阿拉伯 vs 中文
+  var arabicNumbers = countMatches(src, /\d+/g)
+  var chineseNumbers = countMatches(src, /[一二三四五六七八九十百千两]+/g)
+
+  // 称呼读者
+  var address = {
+    你: countMatches(src, /你(?!们)/g),
+    你们: countMatches(src, /你们/g),
+    大家: countMatches(src, /大家/g),
+    读者: countMatches(src, /读者/g),
+  }
+
+  // 语气与插话
+  var rhetorical = countMatches(src, /(不是吗|对吧|难道|何必|怎么可能|是不是)/g)
+  var particles = countMatches(src, /[啊呢吧嘛哦呀哈哎]/g)
+
+  // 负向清单：样本里从未出现的 AI 高频词（只报"没出现"，不报"从不用"）
+  var ABSENT_CANDIDATES = ['赋能', '抓手', '闭环', '底层逻辑', '护城河', '颗粒度', '深度融合', '打法']
+  var absentWords = []
+  for (var wi = 0; wi < ABSENT_CANDIDATES.length; wi += 1) {
+    if (src.indexOf(ABSENT_CANDIDATES[wi]) === -1) absentWords.push(ABSENT_CANDIDATES[wi])
+  }
+
+  var confidence = src.length >= 3000 ? 'high' : src.length >= 1200 ? 'medium' : 'low'
+
   return {
     chars: src.length,
+    confidence: confidence,
+    certainty: { hedge: hedges, assert: asserts },
+    mixing: { latin: latinWords, tight: mixedTight, spaced: mixedSpaced },
+    numbers: { arabic: arabicNumbers, chinese: chineseNumbers },
+    address: address,
+    rhetorical: rhetorical,
+    particles: particles,
+    absentWords: absentWords,
     sentences: sentences.length,
     paragraphs: paragraphs.length,
     avgSentence: Math.round(avgSentence * 10) / 10,
@@ -2563,7 +2605,90 @@ function styleRules(profile) {
   }
   rules.push('开头：' + (s.opener && s.opener.question ? '用提问开场' : s.opener && s.opener.number ? '用数字或序号开场' : '直接给结论开场') + '。')
   rules.push('结尾：' + (s.ending && s.ending.action ? '落在一个具体动作上' : '收在一句判断上') + '。')
+  if (s.certainty) {
+    var hedgeHeavy = s.certainty.hedge >= s.certainty.assert
+    rules.push(
+      '确定程度：' +
+        (hedgeHeavy ? '多留余地（可能/大概/我觉得）' : '倾向直接下判断（就是/一定）') +
+        '，样本里留余地 ' + s.certainty.hedge + ' 处、直接判断 ' + s.certainty.assert + ' 处。',
+    )
+  }
+  if (s.mixing && s.mixing.latin > 0) {
+    var spaced = s.mixing.spaced > s.mixing.tight
+    rules.push('中英混排：保留英文术语，中文与英文之间' + (spaced ? '留空格' : '不留空格') + '。')
+  }
+  if (s.absentWords && s.absentWords.length) {
+    rules.push('这些词在我的样本里一次都没出现，请避开：' + s.absentWords.join('、') + '。')
+  }
+  if (s.address) {
+    var bits = []
+    if (s.address['你'] > 0) bits.push('你')
+    if (s.address['你们'] > 0) bits.push('你们')
+    if (s.address['大家'] > 0) bits.push('大家')
+    if (bits.length) rules.push('称呼读者：用「' + bits.join('/') + '」。')
+  }
   return rules
+}
+
+/**
+ * 生成人可读的 Markdown 档案。
+ * 结构参考 guizang-voice 的做法：分小节、写证据、标样本量与置信度、末尾附原文参照。
+ */
+function buildStyleProfileMarkdown(profile) {
+  var s = profile.stats || profile
+  var name = profile.name || '未命名'
+  var date = new Date().toISOString().slice(0, 10)
+  var conf = s.confidence === 'high' ? '高' : s.confidence === 'medium' ? '中' : '低（样本少）'
+  var out = []
+  out.push('# 文风指纹：' + name)
+  out.push('更新：' + date + ' · 样本 ' + (profile.samples || 1) + ' 篇 · ' + s.chars + ' 字 · 置信度：' + conf)
+  out.push('')
+  out.push('## 节奏与结构')
+  out.push('- 平均句长 ' + s.avgSentence + ' 字；短句（≤15 字）' + s.shortRatio + '%，长句（≥45 字）' + s.longRatio + '%，句长标准差 ' + s.sentenceSd + '。')
+  out.push('- 平均段长 ' + s.avgParagraph + ' 字，共 ' + s.paragraphs + ' 段。')
+  out.push('- 开头：' + (s.opener && s.opener.question ? '提问开场' : s.opener && s.opener.number ? '数字/序号开场' : '直接给结论开场') + '。')
+  out.push('- 结尾：' + (s.ending && s.ending.action ? '落在具体动作' : '收在一句判断') + '。')
+  out.push('')
+  out.push('## 人称与称呼')
+  var addr = s.address || {}
+  out.push('- 我 ×' + (s.pronounce && s.pronounce['我'] ? s.pronounce['我'] : 0) +
+    '，你 ×' + (addr['你'] || 0) + '，你们 ×' + (addr['你们'] || 0) + '，大家 ×' + (addr['大家'] || 0) + '。')
+  out.push('')
+  out.push('## 常用词 / 不用的词')
+  if (s.markers && s.markers.length) {
+    out.push('- 常用：' + s.markers.slice(0, 8).map(function (m) { return m.word + ' ×' + m.count }).join('、') + '。')
+  } else {
+    out.push('- 常用：样本里没出现明显的口头禅。')
+  }
+  if (s.absentWords && s.absentWords.length) {
+    out.push('- 样本里从未出现：' + s.absentWords.join('、') + '（不是"从不用"，只是这几篇没出现）。')
+  }
+  out.push('')
+  out.push('## 判断与语气')
+  if (s.certainty) {
+    out.push('- 留余地 ' + s.certainty.hedge + ' 处，直接判断 ' + s.certainty.assert + ' 处。')
+  }
+  out.push('- 反问 ' + (s.rhetorical || 0) + ' 处；语气词 ' + (s.particles || 0) + ' 个；括号插话 ' + (s.punct ? s.punct.paren : 0) + ' 处。')
+  out.push('')
+  out.push('## 标点与混排')
+  if (s.punct) {
+    out.push('- 感叹号 ' + s.punct.exclaim + '、问号 ' + s.punct.question + '、破折号 ' + s.punct.dash + '、省略号 ' + s.punct.ellipsis + '。')
+  }
+  if (s.mixing) {
+    out.push('- 英文词 ' + s.mixing.latin + ' 个；中文与英文之间留空格 ' + s.mixing.spaced + ' 处、不留 ' + s.mixing.tight + ' 处。')
+  }
+  if (s.numbers) {
+    out.push('- 数字写法：阿拉伯数字 ' + s.numbers.arabic + ' 处，中文数字 ' + s.numbers.chinese + ' 处。')
+  }
+  out.push('')
+  out.push('## 原文参照')
+  ;(s.samples || []).forEach(function (sample, i) {
+    out.push('')
+    out.push('**样本 ' + (i + 1) + '**')
+    out.push('')
+    out.push(sample)
+  })
+  return out.join('\n')
 }
 
 /** 组装改写 prompt：约束 + 样本 + 目标正文。 */
@@ -2787,6 +2912,9 @@ function buildStylePrompt(profile, target) {
         styleHint: '导入 1–5 篇你写过的文章（.md / .txt），只统计可解释的指标：句长、段长、人称、惯用词、标点密度、开头结尾习惯。生成改写指令后复制，粘到对话里让 Agent 按这个语气改。',
         styleEmpty: '还没有档案。先导入一两篇你自己写的文章。',
         styleUse: '生成改写指令',
+        styleProfile: '档案',
+        styleProfileTitle: '文风档案（Markdown）',
+        styleCopied: '档案已复制',
         styleFromDraft: '用当前文稿',
         styleLinkHint: '粘贴公众号文章链接（mp.weixin.qq.com）',
         styleLinkRead: '读取',
@@ -2879,6 +3007,9 @@ function buildStylePrompt(profile, target) {
         styleHint: 'Import 1–5 articles you wrote (.md / .txt). Only explainable metrics are measured: sentence and paragraph length, pronouns, habitual words, punctuation density, opening and closing habits.',
         styleEmpty: 'No profile yet. Import one or two of your own articles.',
         styleUse: 'Build rewrite prompt',
+        styleProfile: 'Profile',
+        styleProfileTitle: 'Voice profile (Markdown)',
+        styleCopied: 'Profile copied',
         styleFromDraft: 'Use current draft',
         styleLinkHint: 'Paste a WeChat article link (mp.weixin.qq.com)',
         styleLinkRead: 'Fetch',
@@ -3340,6 +3471,13 @@ color:var(--wt-ink);font-size:11.5px;cursor:pointer}
 .wt-style-del:hover{color:var(--dsw-alias-state-error,#f04438)}
 .wt-style-empty{font-size:12px;color:var(--wt-muted);padding:8px 0}
 .wt-style-actions{display:flex;gap:8px;margin-bottom:8px}
+.wt-modal-backdrop{position:fixed;inset:0;z-index:9997;background:rgba(15,17,20,.32);display:grid;place-items:center}
+.wt-modal{width:min(680px,86vw);max-height:78vh;display:flex;flex-direction:column;background:var(--wt-surface);
+border:1px solid var(--wt-line);border-radius:14px;box-shadow:0 22px 60px -24px rgba(0,0,0,.4)}
+.wt-modal-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--wt-border)}
+.wt-modal-title{font-size:13px;font-weight:650}
+.wt-modal-body{flex:1;overflow:auto;margin:0;padding:14px 16px;font-size:12.5px;line-height:1.75;white-space:pre-wrap;
+font-family:ui-monospace,"SF Mono","Cascadia Code",Menlo,Consolas,monospace;color:var(--wt-ink)}
 .wt-style-link{display:flex;gap:8px;margin-bottom:8px}
 .wt-input{flex:1;min-width:0;height:28px;border-radius:8px;border:1px solid var(--wt-line);
 background:var(--wt-surface);color:var(--wt-ink);font-size:12.5px;padding:0 10px;outline:none;font-family:inherit}
@@ -3449,6 +3587,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [styleOpen, setStyleOpen] = useState(false)
       const [styles, setStyles] = useState(() => loadStyles())
       const [linkUrl, setLinkUrl] = useState('')
+      const [profileView, setProfileView] = useState(null)
       const styleInput = useRef(null)
       const previewRef = useRef(null)
       const syncing = useRef(false)
@@ -4102,6 +4241,41 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           h('button', { type: 'button', className: 'wt-btn', onClick: () => closePanel(), title: t('closeHint') }, t('close')),
         ),
 
+        profileView
+          ? h(
+              'div',
+              { className: 'wt-modal-backdrop', onClick: () => setProfileView(null) },
+              h(
+                'div',
+                { className: 'wt-modal', onClick: (event) => event.stopPropagation() },
+                h(
+                  'div',
+                  { className: 'wt-modal-head' },
+                  h('span', { className: 'wt-modal-title' }, t('styleProfileTitle')),
+                  h('div', { className: 'wt-spacer' }),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'wt-btn',
+                      onClick: async () => {
+                        try {
+                          if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(profileView)
+                          flash(t('styleCopied'))
+                        } catch {
+                          flash(t('copyFailed'))
+                        }
+                      },
+                    },
+                    t('copy'),
+                  ),
+                  h('button', { type: 'button', className: 'wt-btn', onClick: () => setProfileView(null) }, t('close')),
+                ),
+                h('pre', { className: 'wt-modal-body' }, profileView),
+              ),
+            )
+          : null,
+
         styleOpen
           ? h(
               'div',
@@ -4155,6 +4329,15 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                           null,
                           `${profile.stats.sentences} ${t('styleSentences')} · ${t('styleAvg')} ${profile.stats.avgSentence} ${t('styleChars')}`,
                         ),
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'wt-style-use',
+                          onClick: () => setProfileView(buildStyleProfileMarkdown(profile)),
+                        },
+                        t('styleProfile'),
                       ),
                       h('button', { type: 'button', className: 'wt-style-use', onClick: () => useStyle(profile) }, t('styleUse')),
                       h('button', { type: 'button', className: 'wt-style-del', onClick: () => removeStyle(profile.id), title: t('remove') }, '×'),

@@ -242,6 +242,9 @@ window.__ModuleLoader__.load({
         styleHint: '导入 1–5 篇你写过的文章（.md / .txt），只统计可解释的指标：句长、段长、人称、惯用词、标点密度、开头结尾习惯。生成改写指令后复制，粘到对话里让 Agent 按这个语气改。',
         styleEmpty: '还没有档案。先导入一两篇你自己写的文章。',
         styleUse: '生成改写指令',
+        styleProfile: '档案',
+        styleProfileTitle: '文风档案（Markdown）',
+        styleCopied: '档案已复制',
         styleFromDraft: '用当前文稿',
         styleLinkHint: '粘贴公众号文章链接（mp.weixin.qq.com）',
         styleLinkRead: '读取',
@@ -334,6 +337,9 @@ window.__ModuleLoader__.load({
         styleHint: 'Import 1–5 articles you wrote (.md / .txt). Only explainable metrics are measured: sentence and paragraph length, pronouns, habitual words, punctuation density, opening and closing habits.',
         styleEmpty: 'No profile yet. Import one or two of your own articles.',
         styleUse: 'Build rewrite prompt',
+        styleProfile: 'Profile',
+        styleProfileTitle: 'Voice profile (Markdown)',
+        styleCopied: 'Profile copied',
         styleFromDraft: 'Use current draft',
         styleLinkHint: 'Paste a WeChat article link (mp.weixin.qq.com)',
         styleLinkRead: 'Fetch',
@@ -795,6 +801,13 @@ color:var(--wt-ink);font-size:11.5px;cursor:pointer}
 .wt-style-del:hover{color:var(--dsw-alias-state-error,#f04438)}
 .wt-style-empty{font-size:12px;color:var(--wt-muted);padding:8px 0}
 .wt-style-actions{display:flex;gap:8px;margin-bottom:8px}
+.wt-modal-backdrop{position:fixed;inset:0;z-index:9997;background:rgba(15,17,20,.32);display:grid;place-items:center}
+.wt-modal{width:min(680px,86vw);max-height:78vh;display:flex;flex-direction:column;background:var(--wt-surface);
+border:1px solid var(--wt-line);border-radius:14px;box-shadow:0 22px 60px -24px rgba(0,0,0,.4)}
+.wt-modal-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--wt-border)}
+.wt-modal-title{font-size:13px;font-weight:650}
+.wt-modal-body{flex:1;overflow:auto;margin:0;padding:14px 16px;font-size:12.5px;line-height:1.75;white-space:pre-wrap;
+font-family:ui-monospace,"SF Mono","Cascadia Code",Menlo,Consolas,monospace;color:var(--wt-ink)}
 .wt-style-link{display:flex;gap:8px;margin-bottom:8px}
 .wt-input{flex:1;min-width:0;height:28px;border-radius:8px;border:1px solid var(--wt-line);
 background:var(--wt-surface);color:var(--wt-ink);font-size:12.5px;padding:0 10px;outline:none;font-family:inherit}
@@ -904,6 +917,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [styleOpen, setStyleOpen] = useState(false)
       const [styles, setStyles] = useState(() => loadStyles())
       const [linkUrl, setLinkUrl] = useState('')
+      const [profileView, setProfileView] = useState(null)
       const styleInput = useRef(null)
       const previewRef = useRef(null)
       const syncing = useRef(false)
@@ -1557,6 +1571,41 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           h('button', { type: 'button', className: 'wt-btn', onClick: () => closePanel(), title: t('closeHint') }, t('close')),
         ),
 
+        profileView
+          ? h(
+              'div',
+              { className: 'wt-modal-backdrop', onClick: () => setProfileView(null) },
+              h(
+                'div',
+                { className: 'wt-modal', onClick: (event) => event.stopPropagation() },
+                h(
+                  'div',
+                  { className: 'wt-modal-head' },
+                  h('span', { className: 'wt-modal-title' }, t('styleProfileTitle')),
+                  h('div', { className: 'wt-spacer' }),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'wt-btn',
+                      onClick: async () => {
+                        try {
+                          if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(profileView)
+                          flash(t('styleCopied'))
+                        } catch {
+                          flash(t('copyFailed'))
+                        }
+                      },
+                    },
+                    t('copy'),
+                  ),
+                  h('button', { type: 'button', className: 'wt-btn', onClick: () => setProfileView(null) }, t('close')),
+                ),
+                h('pre', { className: 'wt-modal-body' }, profileView),
+              ),
+            )
+          : null,
+
         styleOpen
           ? h(
               'div',
@@ -1610,6 +1659,15 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                           null,
                           `${profile.stats.sentences} ${t('styleSentences')} · ${t('styleAvg')} ${profile.stats.avgSentence} ${t('styleChars')}`,
                         ),
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'wt-style-use',
+                          onClick: () => setProfileView(buildStyleProfileMarkdown(profile)),
+                        },
+                        t('styleProfile'),
                       ),
                       h('button', { type: 'button', className: 'wt-style-use', onClick: () => useStyle(profile) }, t('styleUse')),
                       h('button', { type: 'button', className: 'wt-style-del', onClick: () => removeStyle(profile.id), title: t('remove') }, '×'),
