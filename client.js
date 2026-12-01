@@ -3376,8 +3376,8 @@ function buildStylePrompt(profile, target) {
 --wt-faint:var(--dsw-alias-label-tertiary,#98a2b3);--wt-caption:var(--dsw-alias-label-caption,#98a2b3);
 --wt-surface:var(--dsw-alias-bg-layer-2,#fff);--wt-canvas:var(--dsw-alias-bg-module-platform,#f7f8fa);
 --wt-accent:var(--dsw-alias-brand-primary-new-color,var(--dsw-alias-brand-primary,#4d6bfe));
---wt-primary:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary-new-color,#4d6bfe));
---wt-primary-hover:var(--dsw-alias-button-primary-hover,var(--dsw-alias-brand-primary-new-color,#3f5cf0));
+--wt-primary:var(--dsw-alias-brand-primary-new-color,#4d6bfe);
+--wt-primary-hover:color-mix(in srgb,var(--wt-primary) 88%,#000);
 --wt-on-primary:var(--dsw-alias-label-primary-inverted,#fff);
 --wt-hover:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04));
 --wt-active:var(--dsw-alias-interactive-bg-active,rgba(0,0,0,.07));
@@ -3391,6 +3391,21 @@ background:var(--wt-canvas);color:var(--wt-ink);overflow:hidden}
 .wt-sub{font-size:11.5px;color:var(--wt-muted)}
 .wt-spacer{flex:1;min-width:8px}
 .wt-field{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--wt-muted)}
+.wt-dd{position:relative;display:inline-flex}
+.wt-dd-btn{display:inline-flex;align-items:center;gap:6px;height:27px;max-width:170px;padding:0 8px;cursor:pointer;
+border-radius:8px;border:1px solid var(--wt-line);background:var(--wt-surface);color:var(--wt-ink);font-size:12.5px;font:inherit;font-size:12.5px}
+.wt-dd-btn:hover{background:var(--wt-hover);border-color:var(--wt-line-strong)}
+.wt-dd-btn.is-open{border-color:var(--wt-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--wt-accent) 14%,transparent)}
+.wt-dd-label{max-width:132px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wt-dd-caret{flex:none;color:var(--wt-muted);transition:transform .16s ease}
+.wt-dd-btn.is-open .wt-dd-caret{transform:rotate(180deg)}
+.wt-dd-list{position:absolute;left:0;top:calc(100% + 5px);z-index:30;min-width:100%;max-height:240px;overflow:auto;
+padding:4px;border-radius:10px;border:1px solid var(--wt-line);background:var(--wt-surface);
+box-shadow:var(--wt-elev-soft),inset 0 0 0 .5px var(--wt-border)}
+.wt-dd-item{display:block;width:100%;text-align:left;padding:6px 8px;border:0;border-radius:7px;background:transparent;
+color:var(--wt-ink);font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap}
+.wt-dd-item:hover{background:var(--wt-hover)}
+.wt-dd-item.is-on{background:color-mix(in srgb,var(--wt-accent) 12%,transparent);color:var(--wt-accent);font-weight:600}
 .wt-select{height:27px;max-width:160px;border-radius:8px;border:1px solid var(--wt-line);background:var(--wt-surface);
 color:var(--wt-ink);font-size:12.5px;padding:0 6px;outline:none}
 .wt-select:focus-visible{border-color:var(--wt-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--wt-accent) 14%,transparent)}
@@ -3399,8 +3414,9 @@ background:var(--wt-surface);color:var(--wt-ink);font-size:12.5px;cursor:pointer
 .wt-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04))}
 .wt-btn:active{background:var(--wt-active)}
 .wt-btn:active{transform:translateY(1px)}
-.wt-btn-primary{background:var(--wt-primary);border-color:var(--wt-on-primary);color:var(--wt-on-primary);font-weight:600}
-.wt-btn-primary:hover{filter:brightness(1.06)}
+.wt-btn.wt-btn-primary{background:var(--wt-primary);border-color:transparent;color:#fff;font-weight:600}
+.wt-btn.wt-btn-primary:hover,.wt-btn.wt-btn-primary:active{background:var(--wt-primary-hover);color:#fff;filter:none}
+.wt-btn.wt-btn-primary:disabled{background:var(--wt-line);color:var(--wt-muted);cursor:not-allowed}
 .wt-body{flex:1;min-height:0;display:flex}
 .wt-pane{display:flex;flex-direction:column;min-width:0}
 .wt-pane-rail{flex:none;width:212px;border-right:1px solid var(--wt-line);background:var(--wt-surface);overflow-y:auto}
@@ -3615,8 +3631,11 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [loaded, setLoaded] = useState(false)
       const [saving, setSaving] = useState(false)
       const [onboarded, setOnboarded] = useState(true)
-      const [helpOpen, setHelpOpen] = useState(false)
-      const [menuOpen, setMenuOpen] = useState(false)
+      // 顶部浮层同一时间只开一个：开新的会自动收起旧的
+      const [pop, setPop] = useState('')
+      const togglePop = (name) => setPop((current) => (current === name ? '' : name))
+      const menuOpen = pop === 'menu'
+      const helpOpen = pop === 'help'
       const [railOpen, setRailOpen] = useState(true)
       const [openGroups, setOpenGroups] = useState(() => {
         try {
@@ -3631,8 +3650,8 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [decoMode, setDecoMode] = useState('block')
       const [notice, setNotice] = useState('')
       const [syncScroll, setSyncScroll] = useState(true)
-      const [aiOpen, setAiOpen] = useState(false)
-      const [styleOpen, setStyleOpen] = useState(false)
+      const aiOpen = pop === 'ai'
+      const styleOpen = pop === 'style'
       const [styles, setStyles] = useState(() => loadStyles())
       const [linkUrl, setLinkUrl] = useState('')
       const [profileView, setProfileView] = useState(null)
@@ -3716,8 +3735,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       useEffect(() => {
         const onKey = (event) => {
           if (event.key === 'Escape') {
-            if (helpOpen) setHelpOpen(false)
-            else if (menuOpen) setMenuOpen(false)
+            if (pop) setPop('')
             else closePanel()
             return
           }
@@ -3735,7 +3753,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         }
         document.addEventListener('keydown', onKey)
         return () => document.removeEventListener('keydown', onKey)
-      }, [helpOpen, menuOpen, markdown])
+      }, [pop, markdown])
 
       // 来自消息按钮的稿子：按钮已经把内容写进宿主，这里只管切到内存
       useEffect(
@@ -4115,7 +4133,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         } catch (error) {
           console.error('[dsh-wechat-typeset] 导出失败：', error)
         }
-        setMenuOpen(false)
+        setPop('')
       }
 
       const importBackup = (file) => {
@@ -4171,7 +4189,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         } catch (error) {
           console.error('[dsh-wechat-typeset] 导出 HTML 失败：', error)
         }
-        setMenuOpen(false)
+        setPop('')
       }
 
       const riskDot = volume.ratio >= 0.8 ? 'wt-dot wt-dot-bad' : volume.ratio >= 0.6 ? 'wt-dot wt-dot-warn' : 'wt-dot'
@@ -4252,32 +4270,31 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             'label',
             { className: 'wt-field' },
             t('template'),
-            h(
-              'select',
-              { className: 'wt-select', value: look ? look.id : '', onChange: (event) => applyTemplate(event.target.value) },
-              h('option', { value: '' }, t('templateDefault')),
-              templates.map((tpl) => h('option', { key: tpl.id, value: tpl.id }, tpl.name)),
-            ),
+            h(Select, {
+              value: look ? look.id : '',
+              onChange: (value) => applyTemplate(value),
+              options: [{ value: '', label: t('templateDefault') }].concat(templates.map((tpl) => ({ value: tpl.id, label: tpl.name }))),
+            }),
           ),
           h(
             'label',
             { className: 'wt-field' },
             t('size'),
-            h(
-              'select',
-              { className: 'wt-select', value: String(size), onChange: (event) => setSize(Number(event.target.value)) },
-              SIZES.map((value) => h('option', { key: value, value: String(value) }, `${value}px`)),
-            ),
+            h(Select, {
+              value: String(size),
+              onChange: (value) => setSize(Number(value)),
+              options: SIZES.map((value) => ({ value: String(value), label: `${value}px` })),
+            }),
           ),
           h(
             'label',
             { className: 'wt-field' },
             t('palette'),
-            h(
-              'select',
-              { className: 'wt-select', value: paletteId, onChange: (event) => setPaletteId(event.target.value) },
-              palettes.map((item) => h('option', { key: item.id, value: item.id }, item.name)),
-            ),
+            h(Select, {
+              value: paletteId,
+              onChange: (value) => setPaletteId(value),
+              options: palettes.map((item) => ({ value: item.id, label: item.name })),
+            }),
           ),
           h(
             'button',
@@ -4294,9 +4311,9 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             { type: 'button', className: 'wt-btn wt-btn-primary', onClick: onCopy, disabled: !rendered.html },
             copied === 'copied' ? t('copied') : copied === 'copyFailed' ? t('copyFailed') : t('copy'),
           ),
-          h('button', { type: 'button', className: 'wt-btn', onClick: () => setStyleOpen((v) => !v) }, t('style')),
-          h('button', { type: 'button', className: 'wt-btn', onClick: () => setMenuOpen((v) => !v) }, t('more')),
-          h('button', { type: 'button', className: 'wt-btn', onClick: () => setHelpOpen((v) => !v), title: t('help') }, '?'),
+          h('button', { type: 'button', className: 'wt-btn', onClick: () => togglePop('style') }, t('style')),
+          h('button', { type: 'button', className: 'wt-btn', onClick: () => togglePop('menu') }, t('more')),
+          h('button', { type: 'button', className: 'wt-btn', onClick: () => togglePop('help'), title: t('help') }, '?'),
           h('button', { type: 'button', className: 'wt-btn', onClick: () => closePanel(), title: t('closeHint') }, t('close')),
         ),
 
@@ -4467,9 +4484,9 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               'div',
               { className: 'wt-menu' },
               h('button', { type: 'button', onClick: exportBackup }, t('export')),
-              h('button', { type: 'button', onClick: () => { bakInput.current?.click(); setMenuOpen(false) } }, t('import')),
+              h('button', { type: 'button', onClick: () => { bakInput.current?.click(); setPop('') } }, t('import')),
               h('button', { type: 'button', onClick: exportHtml, disabled: !rendered.html }, t('exportHtml')),
-              h('button', { type: 'button', onClick: () => { commit(''); setLook(null); setMenuOpen(false) } }, t('reset')),
+              h('button', { type: 'button', onClick: () => { commit(''); setLook(null); setPop('') } }, t('reset')),
             )
           : null,
 
@@ -4754,7 +4771,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                             type: 'button',
                             className: 'wt-badge wt-badge-btn',
                             key: 'ai',
-                            onClick: () => setAiOpen((v) => !v),
+                            onClick: () => togglePop('ai'),
                             title: aiIssues.map((i) => i.label).join(' · '),
                           },
                           h('span', { className: 'wt-dot wt-dot-warn' }),
@@ -4882,6 +4899,72 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             props.hint || (zh ? '「取消」不改内容只打开工作台；点 × 或空白处则不导入。' : 'Cancel keeps the draft; × or the backdrop cancels.'),
           ),
         ),
+      )
+    }
+
+    /** 轻量下拉：避免原生 select 的系统控件观感。 */
+    function Select(props) {
+      const [open, setOpen] = React.useState(false)
+      const boxRef = React.useRef(null)
+      React.useEffect(() => {
+        if (!open) return undefined
+        const onDoc = (event) => {
+          if (boxRef.current && !boxRef.current.contains(event.target)) setOpen(false)
+        }
+        document.addEventListener('mousedown', onDoc)
+        return () => document.removeEventListener('mousedown', onDoc)
+      }, [open])
+      const options = props.options || []
+      const current = options.find((item) => String(item.value) === String(props.value))
+      return React.createElement(
+        'div',
+        { className: 'wt-dd', ref: boxRef },
+        React.createElement(
+          'button',
+          {
+            type: 'button',
+            className: open ? 'wt-dd-btn is-open' : 'wt-dd-btn',
+            onClick: () => setOpen((value) => !value),
+            'aria-haspopup': 'listbox',
+            'aria-expanded': open,
+          },
+          React.createElement('span', { className: 'wt-dd-label' }, current ? current.label : '—'),
+          React.createElement(
+            'svg',
+            { className: 'wt-dd-caret', width: 10, height: 10, viewBox: '0 0 10 10', 'aria-hidden': 'true' },
+            React.createElement('path', {
+              d: 'M2 3.6 5 6.6 8 3.6',
+              fill: 'none',
+              stroke: 'currentColor',
+              strokeWidth: 1.4,
+              strokeLinecap: 'round',
+              strokeLinejoin: 'round',
+            }),
+          ),
+        ),
+        open
+          ? React.createElement(
+              'div',
+              { className: 'wt-dd-list', role: 'listbox' },
+              options.map((item) =>
+                React.createElement(
+                  'button',
+                  {
+                    key: item.value,
+                    type: 'button',
+                    role: 'option',
+                    'aria-selected': String(item.value) === String(props.value),
+                    className: String(item.value) === String(props.value) ? 'wt-dd-item is-on' : 'wt-dd-item',
+                    onClick: () => {
+                      setOpen(false)
+                      if (props.onChange) props.onChange(item.value)
+                    },
+                  },
+                  item.label,
+                ),
+              ),
+            )
+          : null,
       )
     }
 

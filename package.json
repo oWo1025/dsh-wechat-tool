@@ -1,6 +1,6 @@
 {
   "name": "dsh-wechat-typeset",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "公众号排版：侧边栏工作台，把 Markdown / HTML 变成全内联样式的富文本，一键复制进微信编辑器。WeChat official-account typesetting workbench for DSH: Markdown to inline-styled rich text you can paste straight into the WeChat editor.",
   "type": "module",
   "main": "index.js",
