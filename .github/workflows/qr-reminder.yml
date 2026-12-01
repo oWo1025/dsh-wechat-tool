@@ -1,0 +1,69 @@
+name: 群二维码到期提醒
+
+# 微信群二维码 7 天过期。这里每周检查 docs/wechat-qr.png 的最近提交时间，
+# 超过 6 天就自动开一个 issue 提醒换图，避免 README 上挂着过期码。
+on:
+  schedule:
+    - cron: '0 1 * * 1' # 每周一 09:00（北京时间）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 计算二维码图龄
+        id: age
+        run: |
+          ts=$(git log -1 --format=%ct -- docs/wechat-qr.png || echo 0)
+          now=$(date +%s)
+          if [ "$ts" = "0" ]; then
+            days=999
+          else
+            days=$(( (now - ts) / 86400 ))
+          fi
+          echo "days=$days" >> "$GITHUB_OUTPUT"
+          echo "群二维码已 $days 天未更新"
+
+      - name: 超期则开 issue
+        if: steps.age.outputs.days >= 6
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const days = '${{ steps.age.outputs.days }}'
+            const label = 'qr'
+            const open = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: label,
+            })
+            if (open.data.length > 0) {
+              core.info('已有未关闭的提醒，跳过')
+              return
+            }
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `群二维码已 ${days} 天未更新，请更换`,
+              labels: [label],
+              body: [
+                '微信群二维码 7 天失效，README 上那张可能已经打不开了。',
+                '',
+                '处理步骤：',
+                '1. 在微信里重新生成群二维码',
+                '2. 覆盖 `docs/wechat-qr.png`（文件名保持不变，README 会自动引用新图）',
+                '3. 提交并推送，关闭本 issue',
+                '',
+                '> 想彻底摆脱手动换图：把这张图换成**活码**（草料二维码等），',
+                '> 图片 URL 不变，后台换目标即可，仓库不用改。',
+              ].join('\n'),
+            })
+            core.info('已创建提醒 issue')
