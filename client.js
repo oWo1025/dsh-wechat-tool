@@ -3048,7 +3048,7 @@ function buildStylePrompt(profile, target) {
         motionTitle: '动态 SVG',
         motionMode: '处理模式',
         motionStatic: '静态（剥掉动画）',
-        motionAuto: '自动播放一遍',
+        motionAuto: '自动播放一遍（忽略源文件的循环设置）',
         motionLoop: '自动播放 + 循环（推荐）',
         motionUpload: '导入 SVG',
         motionInsert: '插入正文',
@@ -3212,7 +3212,7 @@ function buildStylePrompt(profile, target) {
         motionTitle: 'Dynamic SVG',
         motionMode: 'Mode',
         motionStatic: 'Static (strip animation)',
-        motionAuto: 'Play once',
+        motionAuto: 'Play once (ignores the source loop setting)',
         motionLoop: 'Play + loop (recommended)',
         motionUpload: 'Import SVG',
         motionInsert: 'Insert',
@@ -3879,7 +3879,13 @@ function buildStylePrompt(profile, target) {
       } else {
         svg = svg.replace(/(<(?:animate|animateTransform|animateMotion|set)\b[^>]*?)\bbegin=["'][^"']*["']/gi, '$1begin="0s"')
         svg = svg.replace(/(<(?:animate|animateTransform|animateMotion|set)\b)(?![^>]*\bbegin=)/gi, '$1 begin="0s"')
+        if (mode === 'auto') {
+          // 「播放一遍」必须覆盖源设置：很多设计工具导出的 SVG 自带 indefinite
+          svg = svg.replace(/\s+repeatCount=["'][^"']*["']/gi, '')
+          svg = svg.replace(/\s+repeatDur=["'][^"']*["']/gi, '')
+        }
         if (mode === 'auto+loop') {
+          svg = svg.replace(/\s+repeatCount=["'][^"']*["']/gi, '')
           svg = svg.replace(/(<(?:animate|animateTransform|animateMotion)\b)(?![^>]*\brepeatCount=)/gi, '$1 repeatCount="indefinite"')
         }
       }
