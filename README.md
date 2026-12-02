@@ -59,14 +59,19 @@ Markdown → 解析 → 套模板生成内联样式 → 富文本剪贴板 → �
 命令行安装：
 
 ```bash
-# 桌面版
+# 桌面版（已发布到 npm 时用包名）
 dsh plugin --profile desktop add dsh-wechat-tool
 
-# 从本仓库源码安装
+# 直接从 GitHub 安装（无需 npm 包，仓库里已带构建好的 client.js）
+dsh plugin --profile desktop add github:oWo1025/dsh-wechat-tool
+
+# 从本地源码安装
 git clone https://github.com/oWo1025/dsh-wechat-tool.git
 cd dsh-wechat-tool
 dsh plugin --profile desktop add "$PWD"
 ```
+
+> 选项 2 不需要 npm 发布：本仓库提交了构建产物 `client.js`，也没有 `prepare` 脚本，所以 `pnpm` 不会触发构建审批。
 
 > 包名与仓库名一致：`dsh-wechat-tool`。
 
