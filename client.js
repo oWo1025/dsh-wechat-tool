@@ -4207,7 +4207,7 @@ color:var(--wt-ink);font-size:11.5px;cursor:pointer}
 .wt-style-row .wt-input{flex:1;min-width:0}
 .wt-style-tip{font-size:11.5px;color:var(--wt-muted);line-height:1.5}
 .wt-style-rename{height:24px;font-size:12.5px;padding:0 6px;max-width:180px}
-.wt-modal-backdrop{position:fixed;inset:0;z-index:9997;background:var(--dsw-alias-bg-mask-1,rgba(15,17,20,.32));display:grid;place-items:center}
+.wt-modal-backdrop{position:fixed;inset:0;z-index:9997;background:var(--dsw-alias-bg-mask-1,var(--dsw-alias-bg-mask-1,rgba(15,17,20,.32)));display:grid;place-items:center}
 .wt-modal{width:min(680px,86vw);max-height:78vh;display:flex;flex-direction:column;background:var(--wt-surface);
 border:1px solid var(--wt-line);border-radius:14px;box-shadow:var(--wt-elev-prominent)}
 .wt-modal-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--wt-border)}
@@ -6556,7 +6556,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
 
       return React.createElement(
         'div',
-        { onClick: close, style: { position: 'fixed', inset: 0, zIndex: 9998, background: 'rgba(15,17,20,.32)', display: 'grid', placeItems: 'center' } },
+        { onClick: close, style: { position: 'fixed', inset: 0, zIndex: 9998, background: 'var(--dsw-alias-bg-mask-1,rgba(15,17,20,.32))', display: 'grid', placeItems: 'center' } },
         React.createElement(
           'div',
           {
@@ -6631,7 +6631,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const items = props.drafts && props.drafts.items ? props.drafts.items : []
       return React.createElement(
         'div',
-        { onClick: () => props.onClose && props.onClose(), style: { position: 'fixed', inset: 0, zIndex: 9998, background: 'rgba(15,17,20,.32)', display: 'grid', placeItems: 'center' } },
+        { onClick: () => props.onClose && props.onClose(), style: { position: 'fixed', inset: 0, zIndex: 9998, background: 'var(--dsw-alias-bg-mask-1,rgba(15,17,20,.32))', display: 'grid', placeItems: 'center' } },
         React.createElement(
           'div',
           {
