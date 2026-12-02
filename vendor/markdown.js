@@ -255,6 +255,10 @@
           });
         } else if (decl.indexOf('divider') === 0) {
           blocks.push({ line: _ln, type: 'divider', style: decl.split(/\s+/)[1] || 'line' });
+        } else if (decl.indexOf('motion') === 0) {
+          // ::: motion <id>  —— 动态 SVG（由客户端按 id 查表，渲染成 section 包裹的内联 svg）
+          var moId = decl.slice(6).trim().split(/\s+/)[0];
+          if (moId) blocks.push({ line: _ln, type: 'motion', id: moId });
         } else if (decl.indexOf('chapter') === 0) {
           // ::: chapter 01 | PART 01 | 标题文字
           // 与原文一致：巨号数字 + 右上小标签 + 负上边距贴上去的标题 + 胶囊下划线

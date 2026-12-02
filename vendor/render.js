@@ -276,6 +276,13 @@
       case 'p':
         curFs = fsOf(th.p);
         return '<p style="' + pStyle + (boxColor || '') + '">' + renderInline(b.inline, th) + '</p>';
+      // 动态 SVG：交给主题上的 motion(id) 解析器输出（客户端会把用户上传的动画挂上去）
+      case 'motion': {
+        if (typeof th.motion !== 'function') return '';
+        var moHtml = th.motion(String(b.id || ''));
+        return moHtml || '';
+      }
+
       // 章节头：巨号数字 + PART 小标签 + 标题 + 胶囊下划线（照原文实测参数）
       case 'chapter': {
         var chBase = (th.palette && th.palette[3]) || th.colors.line || '#dab196';

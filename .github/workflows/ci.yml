@@ -42,3 +42,6 @@ jobs:
 
       - name: 存储层断言（分片/迁移/配额）
         run: node dev/test_storage.cjs
+
+      - name: 动效归一化断言
+        run: node dev/test_motion.cjs

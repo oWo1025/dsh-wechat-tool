@@ -274,6 +274,22 @@ window.__ModuleLoader__.load({
         draftDeleteConfirm: (name) => `删除「${name}」？文稿内容会一起删掉，不可恢复。`,
         removeConfirm: '删除这个自定义装饰？已插入的正文不受影响。',
         style: '文风',
+        motion: '动效',
+        motionTitle: '动态 SVG',
+        motionMode: '处理模式',
+        motionStatic: '静态（剥掉动画）',
+        motionAuto: '自动播放一遍',
+        motionLoop: '自动播放 + 循环（推荐）',
+        motionUpload: '导入 SVG',
+        motionInsert: '插入正文',
+        motionCopy: '复制动效代码',
+        motionEmpty: '还没有动效。导入一个带 SMIL 动画的 SVG 试试。',
+        motionHint: '微信支持 SVG 动画，但“复制到公众号”这条富文本通道一定会丢动画。动效请用“复制动效代码”，按下面的步骤贴到后台。',
+        motionF12: '投递步骤：公众号后台按 F12 → 右键正文占位处选 Edit as HTML → 整段选中替换成复制的代码 → 失焦保存 → F5 刷新后复查 animateTransform 还在 → 手机预览确认动画在动。',
+        motionCopied: '动效代码已复制，按 F12 步骤粘贴',
+        motionAdded: '已导入动效',
+        motionBadFile: '这不是有效的 SVG 文件',
+        motionDeleteConfirm: (name) => `删除动效「${name}」？`,
         styleTitle: '文风指纹',
         styleLearn: '学一篇样本',
         styleHint: '导入 1–5 篇你写过的文章（.md / .txt），只统计可解释的指标：句长、段长、人称、惯用词、标点密度、开头结尾习惯。生成改写指令后复制，粘到对话里让 Agent 按这个语气改。',
@@ -421,6 +437,22 @@ window.__ModuleLoader__.load({
         draftDeleteConfirm: (name) => `Delete “${name}”? Its content goes with it.`,
         removeConfirm: 'Remove this decoration? Text already inserted is unaffected.',
         style: 'Voice',
+        motion: 'Motion',
+        motionTitle: 'Dynamic SVG',
+        motionMode: 'Mode',
+        motionStatic: 'Static (strip animation)',
+        motionAuto: 'Play once',
+        motionLoop: 'Play + loop (recommended)',
+        motionUpload: 'Import SVG',
+        motionInsert: 'Insert',
+        motionCopy: 'Copy code',
+        motionEmpty: 'No motion yet. Import an SVG with SMIL animation.',
+        motionHint: 'WeChat supports SVG animation, but the rich-text copy path always drops it. Use “Copy code” and paste via the steps below.',
+        motionF12: 'Delivery: open the WeChat editor, press F12, pick Edit as HTML on the placeholder, replace it with the copied code, blur, save, then reload and verify animateTransform survives.',
+        motionCopied: 'Motion code copied',
+        motionAdded: 'Motion imported',
+        motionBadFile: 'That is not a valid SVG file',
+        motionDeleteConfirm: (name) => `Delete motion “${name}”?`,
         styleTitle: 'Voice fingerprint',
         styleLearn: 'Learn a sample',
         styleHint: 'Import 1–5 articles you wrote (.md / .txt). Only explainable metrics are measured: sentence and paragraph length, pronouns, habitual words, punctuation density, opening and closing habits.',
@@ -597,6 +629,7 @@ window.__ModuleLoader__.load({
       'ul', 'ol', 'li', 'a', 'img', 'figure', 'figcaption', 'table', 'thead', 'tbody', 'tfoot',
       'tr', 'th', 'td', 'caption', 'colgroup', 'col', 'mark', 'dl', 'dt', 'dd',
       'svg', 'g', 'defs', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'use',
+      'animate', 'animateTransform', 'animateMotion', 'set',
       'text', 'tspan', 'linearGradient', 'radialGradient', 'stop', 'clipPath', 'mask', 'title', 'desc',
     ])
     const ALLOWED_ATTRS = new Set([
@@ -607,6 +640,10 @@ window.__ModuleLoader__.load({
       'offset', 'stop-color', 'stop-opacity', 'gradientUnits', 'gradientTransform',
       'colspan', 'rowspan', 'align', 'valign', 'role', 'aria-label', 'aria-hidden',
       'id', 'data-b', 'xmlns', 'xmlns:xlink', 'xlink:href', 'clip-path', 'mask', 'letter-spacing',
+      // SMIL：微信支持这套动画，必须放行这些属性，否则动画会变成死的静态标签
+      'attributeName', 'attributeType', 'from', 'to', 'values', 'dur', 'begin', 'end',
+      'repeatCount', 'repeatDur', 'calcMode', 'keyTimes', 'keySplines', 'keyPoints',
+      'additive', 'accumulate', 'restart', 'by', 'rotate', 'path', 'type', 'mode',
     ])
     const SAFE_URL = /^(https?:|mailto:|tel:|#)/i
 
@@ -622,6 +659,14 @@ window.__ModuleLoader__.load({
             if (!ALLOWED_TAGS.has(tag)) {
               child.remove()
               continue
+            }
+            // SMIL 可以改任意属性：禁止把 href / xlink:href 当动画目标
+            if (tag === 'set' || tag === 'animate' || tag === 'animatetransform' || tag === 'animatemotion') {
+              const target = String(child.getAttribute('attributeName') || '').toLowerCase()
+              if (target === 'href' || target === 'xlink:href') {
+                child.remove()
+                continue
+              }
             }
             for (const attr of Array.from(child.attributes || [])) {
               const name = String(attr.name || '').toLowerCase()
@@ -955,6 +1000,135 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /* ------------------------------------------------------------------
+     * 动态 SVG：存储、归一化、三档模式
+     * 依据实测结论（微信支持 SMIL，但粘贴必然丢动画、且剥离 defs/滤镜/渐变）：
+     *   static    剥掉全部动画，只留图形
+     *   auto      保留源时间轴，begin 统一改成 0s
+     *   auto+loop 在 auto 基础上给缺 repeatCount 的动画补 indefinite
+     * ------------------------------------------------------------------ */
+    const MOTION_KEY = 'dsh-wechat-typeset.motion.v1'
+    const MOTION_LIMIT = 12
+
+    function loadMotions() {
+      try {
+        const raw = window.localStorage ? window.localStorage.getItem(MOTION_KEY) : null
+        const list = raw ? JSON.parse(raw) : []
+        return Array.isArray(list) ? list.slice(0, MOTION_LIMIT) : []
+      } catch {
+        return []
+      }
+    }
+
+    function saveMotions(list) {
+      try {
+        if (window.localStorage) window.localStorage.setItem(MOTION_KEY, JSON.stringify(list.slice(0, MOTION_LIMIT)))
+        return true
+      } catch (error) {
+        console.error('[dsh-wechat-tool] 动效写入失败：', error)
+        return false
+      }
+    }
+
+    /** 把渐变换成中间色标：微信会剥掉 url(#…)，写 none 会让整块图形消失 */
+    function flattenGradients(svg) {
+      const stops = {}
+      const gradRe = /<(linearGradient|radialGradient)[^>]*id=["']([^"']+)["'][^>]*>([\s\S]*?)<\/\1>/gi
+      let m
+      while ((m = gradRe.exec(svg)) !== null) {
+        const colors = []
+        const stopRe = /stop-color=["']([^"']+)["']/gi
+        let st
+        while ((st = stopRe.exec(m[3])) !== null) colors.push(st[1])
+        if (colors.length) stops[m[2]] = colors[Math.floor(colors.length / 2)]
+      }
+      let out = svg.replace(/url\(\s*#([^)\s]+)\s*\)/gi, (all, id) => stops[id] || '#9aa3ad')
+      return out
+    }
+
+    /** 把 <style> 里的 .cls{fill:…} 内联到元素上，再删掉 style/class（设计工具导出物常见） */
+    function inlineClassStyles(svg) {
+      const rules = {}
+      let out = svg
+      out = out.replace(/<style[^>]*>([\s\S]*?)<\/style>/gi, (all, css) => {
+        const ruleRe = /\.([\w-]+)\s*\{([^}]*)\}/g
+        let r
+        while ((r = ruleRe.exec(css)) !== null) {
+          const decls = {}
+          r[2].split(';').forEach((d) => {
+            const i = d.indexOf(':')
+            if (i > 0) decls[d.slice(0, i).trim()] = d.slice(i + 1).trim()
+          })
+          rules[r[1]] = decls
+        }
+        return ''
+      })
+      if (Object.keys(rules).length) {
+        out = out.replace(/<([a-zA-Z]+)([^>]*\bclass=["']([^"']+)["'][^>]*)>/g, (all, tag, attrs, cls) => {
+          const decls = rules[String(cls).trim()]
+          if (!decls) return all
+          let extra = ''
+          Object.keys(decls).forEach((k) => {
+            if (new RegExp('\\b' + k + '=', 'i').test(attrs)) return
+            if (k === 'fill' || k === 'stroke' || k === 'fill-opacity' || k === 'stroke-width') extra += ' ' + k + '="' + decls[k] + '"'
+          })
+          return '<' + tag + attrs + extra + '>'
+        })
+      }
+      return out
+    }
+
+    /** 归一化：去脚本/foreignObject/defs/id/class，渐变降级，按模式处理动画 */
+    function normalizeMotion(raw, mode) {
+      let svg = String(raw || '')
+      const i = svg.indexOf('<svg')
+      if (i > 0) svg = svg.slice(i)
+      const j = svg.lastIndexOf('</svg>')
+      if (j > 0) svg = svg.slice(0, j + 6)
+      svg = svg.replace(/<script[\s\S]*?<\/script>/gi, '')
+      svg = svg.replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+      svg = svg.replace(/<filter[\s\S]*?<\/filter>/gi, '').replace(/<mask[\s\S]*?<\/mask>/gi, '')
+      svg = inlineClassStyles(svg)
+      svg = flattenGradients(svg)
+      svg = svg.replace(/var\(\s*--[\w-]+\s*,\s*([^)]+)\)/g, '$1')
+      svg = svg.replace(/<defs[\s\S]*?<\/defs>/gi, '')
+      svg = svg.replace(/\s(?:id|class)=["'][^"']*["']/gi, '')
+
+      if (mode === 'static') {
+        svg = svg.replace(/<(animate|animateTransform|animateMotion|set)\b[^>]*\/>/gi, '')
+        svg = svg.replace(/<(animate|animateTransform|animateMotion|set)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+      } else {
+        svg = svg.replace(/(<(?:animate|animateTransform|animateMotion|set)\b[^>]*?)\bbegin=["'][^"']*["']/gi, '$1begin="0s"')
+        svg = svg.replace(/(<(?:animate|animateTransform|animateMotion|set)\b)(?![^>]*\bbegin=)/gi, '$1 begin="0s"')
+        if (mode === 'auto+loop') {
+          svg = svg.replace(/(<(?:animate|animateTransform|animateMotion)\b)(?![^>]*\brepeatCount=)/gi, '$1 repeatCount="indefinite"')
+        }
+      }
+
+      // 根标签补尺寸与自适应
+      svg = svg.replace(/<svg\b([^>]*)>/i, (all, attrs) => {
+        let a = attrs
+        if (!/\swidth=/.test(a)) a += ' width="600"'
+        if (!/\sheight=/.test(a)) a += ' height="400"'
+        if (!/viewBox=/i.test(a) && !/\swidth=|\sheight=/.test(attrs)) a += ' viewBox="0 0 600 400"'
+        a = a.replace(/\sstyle=["'][^"']*["']/gi, '')
+        a += ' style="display:block;width:100%;max-width:100%;height:auto;"'
+        return '<svg' + a + '>'
+      })
+      return svg.trim()
+    }
+
+    /** 动效在正文里的包裹：必须套一层 section，直接放 span/leaf 里会被编辑器清洗 */
+    function motionMarkup(item) {
+      if (!item || !item.svg) return ''
+      return (
+        '<section style="margin:20px 0;text-align:center;">' +
+        '<section style="display:inline-block;max-width:100%;line-height:0;">' +
+        item.svg +
+        '</section></section>'
+      )
+    }
+
     /** 文风档案：存在 localStorage（和 vendor 的自定义装饰同一处），可随备份导出。 */
     const STYLE_KEY = 'dsh-wechat-typeset.styles.v1'
 
@@ -1180,6 +1354,15 @@ border-top:1px solid var(--wt-border);padding-top:8px}
 .wt-cal-foot .wt-cal-draft{width:auto;max-width:130px;background:var(--wt-hover);color:var(--wt-ink)}
 .wt-cal-empty{font-size:11.5px;color:var(--wt-caption)}
 .wt-draft-date{flex:none;width:118px;height:26px;font-size:11.5px;padding:0 4px}
+.wt-motion-pop{position:absolute;right:12px;top:48px;z-index:9;width:min(560px,calc(100% - 24px));
+background:var(--wt-surface);border:1px solid var(--wt-line);border-radius:12px;
+box-shadow:var(--wt-elev-prominent),inset 0 0 0 .5px var(--wt-border);padding:12px 14px}
+.wt-motion-row{display:flex;align-items:center;gap:8px;margin:6px 0 8px}
+.wt-motion-label{font-size:12px;color:var(--wt-muted)}
+.wt-motion-item{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--wt-border);font-size:12.5px}
+.wt-motion-meta{flex:none;font-size:11px;color:var(--wt-caption)}
+.wt-motion-item b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wt-motion-foot{margin-top:10px;padding-top:8px;border-top:1px solid var(--wt-border);font-size:11.5px;color:var(--wt-muted);line-height:1.7}
 .wt-drafts-pop{position:absolute;right:12px;top:48px;z-index:8;width:min(380px,calc(100% - 24px));
 background:var(--wt-surface);border:1px solid var(--wt-line);border-radius:12px;
 box-shadow:var(--wt-elev-prominent),inset 0 0 0 .5px var(--wt-border);padding:12px 14px}
@@ -1447,6 +1630,9 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const paletteOpen = pop === 'palette'
       const [styles, setStyles] = useState(() => loadStyles())
       const [linkUrl, setLinkUrl] = useState('')
+      const [motions, setMotions] = useState(() => loadMotions())
+      const [motionMode, setMotionMode] = useState('auto+loop')
+      const motionInput = useRef(null)
       const [profileView, setProfileView] = useState(null)
       const [clipConflict, setClipConflict] = useState(null)
       // 统一的确认弹窗：resolve(true/false/'secondary')
@@ -1703,10 +1889,15 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         return undefined
       }, [markdown, look, size, paletteId, onboarded, loaded])
 
-      const themeObj = useMemo(
-        () => buildTheme({ themeId: 'morandi', size, paletteId, template: look, customPalette }),
-        [size, paletteId, look, customPalette],
-      )
+      const themeObj = useMemo(() => {
+        const th = buildTheme({ themeId: 'morandi', size, paletteId, template: look, customPalette })
+        // ::: motion <id> 在这里解析成内联 SVG（含 <section> 包裹）
+        th.motion = (id) => {
+          const item = loadMotions().find((entry) => entry.id === id)
+          return item ? motionMarkup(item) : ''
+        }
+        return th
+      }, [size, paletteId, look, customPalette, motions])
 
       // 解析是 O(n)~O(n^2)：超长正文先不渲染，避免打字卡死（复制/导出仍然可用）
       const tooLong = markdown.length > 200000
@@ -1995,6 +2186,61 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         setCustomPalette(next)
         saveCustomPalette(next)
         setPaletteId('custom')
+      }
+
+      /** 导入动态 SVG：归一化后存起来（按当前模式处理动画） */
+      const importMotion = (file) => {
+        if (!file) return
+        const reader = new FileReader()
+        reader.onload = () => {
+          const raw = String(reader.result || '')
+          const svg = normalizeMotion(raw, motionMode)
+          if (!/^<svg/i.test(svg)) {
+            flash(t('motionBadFile'))
+            return
+          }
+          const item = {
+            id: 'm' + Date.now().toString(36),
+            name: String(file.name || '动效').replace(/\.svg$/i, '').slice(0, 24),
+            mode: motionMode,
+            svg,
+            at: Date.now(),
+          }
+          const next = [item, ...motions].slice(0, MOTION_LIMIT)
+          setMotions(next)
+          if (!saveMotions(next)) flash(t('quotaFull'))
+          else flash(t('motionAdded'))
+        }
+        reader.readAsText(file, 'utf-8')
+      }
+
+      const insertMotion = (item) => {
+        insertSnippet({ md: `\n::: motion ${item.id}\n:::\n` })
+        setPop('')
+      }
+
+      /** 动效走独立通道：复制 <section> 包裹的代码，粘贴时不能用主复制按钮 */
+      const copyMotionCode = async (item) => {
+        const code = motionMarkup(item)
+        try {
+          await navigator.clipboard.writeText(code)
+          flash(t('motionCopied'))
+        } catch {
+          flash(t('copyFailed'))
+        }
+      }
+
+      const removeMotion = async (item) => {
+        const proceed = await askConfirm({
+          title: t('remove'),
+          message: t('motionDeleteConfirm', item.name),
+          primary: t('remove'),
+          danger: true,
+        })
+        if (!proceed) return
+        const next = motions.filter((entry) => entry.id !== item.id)
+        setMotions(next)
+        saveMotions(next)
       }
 
       const removeStyle = (id) => {
@@ -2445,6 +2691,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             { type: 'button', className: 'wt-btn wt-btn-primary', onClick: onCopy, disabled: !rendered.html },
             copied === 'copied' ? t('copied') : copied === 'copyFailed' ? t('copyFailed') : t('copy'),
           ),
+          h('button', { type: 'button', className: 'wt-btn', onClick: () => togglePop('motion') }, t('motion')),
           h('button', { type: 'button', className: 'wt-btn', onClick: () => togglePop('style') }, t('style')),
           h('button', { type: 'button', className: 'wt-btn', onClick: () => togglePop('menu') }, t('more')),
           h('button', { type: 'button', className: 'wt-btn', onClick: () => togglePop('help'), title: t('help') }, '?'),
@@ -2775,6 +3022,57 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                 { className: 'wt-palette-preview' },
                 customPalette.map((color) => h('span', { key: color, style: { background: color } })),
               ),
+            )
+          : null,
+
+        pop === 'motion'
+          ? h(
+              'div',
+              { className: 'wt-motion-pop' },
+              h(
+                'div',
+                { className: 'wt-palette-head' },
+                h('span', { className: 'wt-palette-title' }, t('motionTitle')),
+                h('div', { className: 'wt-spacer' }),
+                h('button', { type: 'button', className: 'wt-btn', onClick: () => motionInput.current?.click() }, t('motionUpload')),
+                h('button', { type: 'button', className: 'wt-btn', onClick: () => setPop('') }, t('close')),
+              ),
+              h(
+                'div',
+                { className: 'wt-motion-row' },
+                h('span', { className: 'wt-motion-label' }, t('motionMode')),
+                h(Select, {
+                  value: motionMode,
+                  onChange: (value) => setMotionMode(value),
+                  options: [
+                    { value: 'static', label: t('motionStatic') },
+                    { value: 'auto', label: t('motionAuto') },
+                    { value: 'auto+loop', label: t('motionLoop') },
+                  ],
+                }),
+              ),
+              h('div', { className: 'wt-palette-hint' }, t('motionHint')),
+              h('input', {
+                ref: motionInput,
+                type: 'file',
+                accept: '.svg,image/svg+xml',
+                className: 'wt-sr',
+                onChange: (event) => importMotion(event.target.files?.[0]),
+              }),
+              motions.length
+                ? motions.map((item) =>
+                    h(
+                      'div',
+                      { className: 'wt-motion-item', key: item.id },
+                      h('b', null, item.name),
+                      h('span', { className: 'wt-motion-meta' }, `${item.mode} · ${(item.svg.length / 1024).toFixed(1)} KB`),
+                      h('button', { type: 'button', className: 'wt-style-use', onClick: () => insertMotion(item) }, t('motionInsert')),
+                      h('button', { type: 'button', className: 'wt-style-use', onClick: () => copyMotionCode(item) }, t('motionCopy')),
+                      h('button', { type: 'button', className: 'wt-style-del', onClick: () => removeMotion(item) }, '×'),
+                    ),
+                  )
+                : h('div', { className: 'wt-style-empty' }, t('motionEmpty')),
+              h('div', { className: 'wt-motion-foot' }, t('motionF12')),
             )
           : null,
 
