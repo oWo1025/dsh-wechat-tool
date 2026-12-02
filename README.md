@@ -13,6 +13,14 @@
 [![version](https://img.shields.io/badge/version-0.19.0-111?style=flat-square)](CHANGELOG.md)
 
 ---
+| 文风指纹 | 去 AI 味与体检 |
+|---|---|
+| ![文风指纹](assets/screenshots/06-style-fingerprint.png) | ![去 AI 味](assets/screenshots/07-ai-smell.png) |
+
+| 使用说明 |
+|---|
+| ![使用说明](assets/screenshots/08-guide.png) |
+
 
 ## 实机截图
 
