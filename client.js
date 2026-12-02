@@ -1836,10 +1836,16 @@ window.__ModuleLoader__.load({
     {
       id: 'imgSrc', level: 'warn', re: /<img[^>]+src=["']([^"']+)["']/gi,
       check: function (m) {
+        if (/^\/dsh-wechat-tool\/img\//.test(m[1])) return false;   // 本机托管图片，下面单独提示
         return !/^https?:\/\/mmbiz\.qpic\.cn/.test(m[1]) && !/^data:image\/svg/.test(m[1]);
       },
       msg: '图片不是微信图床地址，粘贴后大概率丢失',
       fix: '先在公众号素材库上传，换成 mmbiz.qpic.cn 的链接'
+    },
+    {
+      id: 'imgLocal', level: 'warn', re: /<img[^>]+src=["'](\/dsh-wechat-tool\/img\/[^"']+)["']/gi,
+      msg: '本机图片：预览可见，但复制到公众号前要先上传素材库并换成 mmbiz 链接',
+      fix: '在公众号后台「素材库」上传这张图，再把正文里的链接替换成 mmbiz.qpic.cn 地址'
     },
     {
       id: 'imgBase64', level: 'warn', re: /<img[^>]+src=["']data:image\/(png|jpe?g|gif|webp)/gi,
@@ -3430,7 +3436,9 @@ function buildStylePrompt(profile, target) {
       'attributename', 'attributetype', 'keytimes', 'keysplines', 'keypoints',
       'repeatcount', 'repeatdur', 'calcmode',
     ])
-    const SAFE_URL = /^(https?:|mailto:|tel:|#)/i
+    // 允许 http(s)/mailto/tel/锚点，以及同源相对路径（本机图片路由）；
+    // 必须挡住 //evil.com 这种协议相对地址。
+    const SAFE_URL = /^(https?:|mailto:|tel:|#|\/(?!\/))/i
     const ALLOWED_TAG_SET = new Set(Array.from(ALLOWED_TAGS, (t) => String(t).toLowerCase()))
     const ALLOWED_ATTR_SET = new Set(Array.from(ALLOWED_ATTRS, (a) => String(a).toLowerCase()))
 

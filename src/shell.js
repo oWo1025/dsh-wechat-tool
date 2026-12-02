@@ -660,7 +660,9 @@ window.__ModuleLoader__.load({
       'attributename', 'attributetype', 'keytimes', 'keysplines', 'keypoints',
       'repeatcount', 'repeatdur', 'calcmode',
     ])
-    const SAFE_URL = /^(https?:|mailto:|tel:|#)/i
+    // 允许 http(s)/mailto/tel/锚点，以及同源相对路径（本机图片路由）；
+    // 必须挡住 //evil.com 这种协议相对地址。
+    const SAFE_URL = /^(https?:|mailto:|tel:|#|\/(?!\/))/i
     const ALLOWED_TAG_SET = new Set(Array.from(ALLOWED_TAGS, (t) => String(t).toLowerCase()))
     const ALLOWED_ATTR_SET = new Set(Array.from(ALLOWED_ATTRS, (a) => String(a).toLowerCase()))
 
