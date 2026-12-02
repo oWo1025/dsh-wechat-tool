@@ -16,6 +16,7 @@
 | A-06 | 开市场 PR | 🔄 | P0 | [#20505](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/20505) 已提交，等 CI 与 review |
 | A-07 | `npm publish` | ✅ | — | **0.28.0 已发布**：19 个文件 / 757,542 B / `sha512-DM9TD/…`。2FA 是安全密钥（无 OTP），用「Bypass 2FA + Read and write (publish and stage)」的 Granular Token 发布成功；该 token 类型 2027-01 起不能再发布，之后改用 Trusted Publishing |
 | A-08 | 发布后在干净 profile 里装一遍验证 | ✅ | — | 已装 1.0.0（spec 精确 `1.0.0`，node_modules 版本 1.0.0）；待验：粘贴截图 → 预览可见 |
+| A-13 | 配 Trusted Publishing（打 tag 自动发 npm） | ✅ | — | npm 包设置 → Trusted Publisher 绑定 oWo1025/dsh-wechat-tool + publish.yml；权限勾了 npm publish / stage / dist-tag；首次发布后状态从 Pending validation 转已验证。本地因 2FA 已无法 publish，之后一律走 CI |
 | A-11 | 弃用 npm 上的 `0.0.0-stage` 占位版本 | ⬜ | P3 | `npm deprecate dsh-wechat-tool@0.0.0-stage "placeholder; use latest"`（需重新 login） |
 | A-12 | 版本升到 `1.0.0`，让更新提示正常工作 | ✅ | — | 已发 1.0.0。实测：`^0.28.0` 这种**范围声明不会被更新探测器标记**（1.0.0 已发布也查不到）；现在 spec 是精确 `1.0.0`，与市场内其他插件一致，下次发 1.0.1 就会出现「更新」徽章 |
 | A-09 | 截图尺寸统一（04/05/07/08 是裁图） | ⬜ | P2 | 市场若要求统一 1440×900 则需重截 |
