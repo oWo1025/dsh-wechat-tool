@@ -3075,6 +3075,7 @@ function buildStylePrompt(profile, target) {
         aiTitle: '去 AI 味',
         aiNote: '以下为确定性规则匹配结果，仅供参考，不必全部照改。',
         importFile: '导入',
+        importHtmlHint: 'HTML 只保留了文字结构：内联样式无法写回 Markdown。想保留排版，请用浏览器打开该 HTML，点「复制到公众号」再粘贴。',
         importHint: '支持 .md / .html / .txt，按扩展名自动识别',
         replaceDraft: '替换原文',
         appendText: '追加文本',
@@ -3221,6 +3222,7 @@ function buildStylePrompt(profile, target) {
         aiTitle: 'Remove AI tone',
         aiNote: 'Deterministic rule matches — for reference only, no need to fix every one.',
         importFile: 'Import',
+        importHtmlHint: 'HTML import keeps text structure only — inline styles cannot be expressed in Markdown. To keep the styling, open the HTML in a browser and use its copy button.',
         importHint: 'Supports .md / .html / .txt; format is detected by extension',
         replaceDraft: 'Replace',
         appendText: 'Append',
@@ -4803,6 +4805,8 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             } catch {
               commit(text)
             }
+            // HTML 里的内联样式表达不进 Markdown，必须说清楚，否则用户以为工具坏了
+            flash(t('importHtmlHint'))
           } else {
             commit(text)
           }
