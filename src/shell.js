@@ -1371,10 +1371,9 @@ border-top:1px solid var(--wt-border);padding-top:8px}
 .wt-cal-foot .wt-cal-draft{width:auto;max-width:130px;background:var(--wt-hover);color:var(--wt-ink)}
 .wt-cal-empty{font-size:11.5px;color:var(--wt-caption)}
 .wt-draft-date{flex:none;width:118px;height:26px;font-size:11.5px;padding:0 4px}
-.wt-motion-pop{position:absolute;right:12px;top:48px;z-index:9;width:min(560px,calc(100% - 24px));
-background:var(--wt-surface);border:1px solid var(--wt-line);border-radius:12px;
-box-shadow:var(--wt-elev-prominent),inset 0 0 0 .5px var(--wt-border);padding:12px 14px}
-.wt-motion-row{display:flex;align-items:center;gap:8px;margin:6px 0 8px}
+.wt-motion-body{display:flex;flex-direction:column;gap:6px;padding:0 10px 10px}
+.wt-motion-hint{font-size:11px;color:var(--wt-muted);line-height:1.65}
+.wt-motion-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .wt-motion-label{font-size:12px;color:var(--wt-muted)}
 .wt-motion-item{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--wt-border);font-size:12.5px}
 .wt-motion-meta{flex:none;font-size:11px;color:var(--wt-caption)}
@@ -3088,57 +3087,6 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             )
           : null,
 
-        pop === 'motion'
-          ? h(
-              'div',
-              { className: 'wt-motion-pop' },
-              h(
-                'div',
-                { className: 'wt-palette-head' },
-                h('span', { className: 'wt-palette-title' }, t('motionTitle')),
-                h('div', { className: 'wt-spacer' }),
-                h('button', { type: 'button', className: 'wt-btn', onClick: () => motionInput.current?.click() }, t('motionUpload')),
-                h('button', { type: 'button', className: 'wt-btn', onClick: () => setPop('') }, t('close')),
-              ),
-              h(
-                'div',
-                { className: 'wt-motion-row' },
-                h('span', { className: 'wt-motion-label' }, t('motionMode')),
-                h(Select, {
-                  value: motionMode,
-                  onChange: (value) => setMotionMode(value),
-                  options: [
-                    { value: 'static', label: t('motionStatic') },
-                    { value: 'auto', label: t('motionAuto') },
-                    { value: 'auto+loop', label: t('motionLoop') },
-                  ],
-                }),
-              ),
-              h('div', { className: 'wt-palette-hint' }, t('motionHint')),
-              h('input', {
-                ref: motionInput,
-                type: 'file',
-                accept: '.svg,image/svg+xml',
-                className: 'wt-sr',
-                onChange: (event) => importMotion(event.target.files?.[0]),
-              }),
-              motions.length
-                ? motions.map((item) =>
-                    h(
-                      'div',
-                      { className: 'wt-motion-item', key: item.id },
-                      h('b', null, item.name),
-                      h('span', { className: 'wt-motion-meta' }, `${item.mode} · ${(item.svg.length / 1024).toFixed(1)} KB`),
-                      h('button', { type: 'button', className: 'wt-style-use', onClick: () => insertMotion(item) }, t('motionInsert')),
-                      h('button', { type: 'button', className: 'wt-style-use', onClick: () => copyMotionCode(item) }, t('motionCopy')),
-                      h('button', { type: 'button', className: 'wt-style-del', onClick: () => removeMotion(item) }, '×'),
-                    ),
-                  )
-                : h('div', { className: 'wt-style-empty' }, t('motionEmpty')),
-              h('div', { className: 'wt-motion-foot' }, t('motionF12')),
-            )
-          : null,
-
         styleOpen
           ? h(
               'div',
@@ -3341,19 +3289,83 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                       : null,
                   )
                 }),
-                // 动效（动态 SVG）：入口放在元素库里，和装饰放在一起
-                h(
-                  'div',
-                  { className: 'wt-group' },
-                  h(
-                    'button',
-                    { type: 'button', className: 'wt-group-head wt-group-motion', onClick: () => setPop('motion') },
-                    h(IconPlay, { size: 14 }),
-                    h('span', null, t('motion')),
-                    h('span', { className: 'wt-spacer' }),
-                    h('span', { className: 'wt-group-count' }, String(motions.length)),
-                  ),
-                ),
+                // 动效（动态 SVG）：和装饰一样就地展开，不弹浮层
+                (() => {
+                  const motionOpen = openGroups[t('motion')] === true
+                  return h(
+                    'div',
+                    { className: 'wt-group' },
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: motionOpen ? 'wt-group-head is-open' : 'wt-group-head',
+                        onClick: () =>
+                          setOpenGroups((prev) => {
+                            const next = { ...prev, [t('motion')]: !motionOpen }
+                            try {
+                              if (window.localStorage) window.localStorage.setItem('dsh-wechat-typeset.groups.v1', JSON.stringify(next))
+                            } catch {
+                              /* 存不下不影响使用 */
+                            }
+                            return next
+                          }),
+                      },
+                      h(GroupIcon, { kind: 'motion', open: motionOpen }),
+                      h('span', { className: 'wt-group-name' }, t('motion')),
+                      h('span', { className: 'wt-spacer' }),
+                      h('span', { className: motionOpen ? 'wt-group-count is-open' : 'wt-group-count' }, String(motions.length)),
+                      h('span', { className: 'wt-caret' }, motionOpen ? '▾' : '▸'),
+                    ),
+                    motionOpen
+                      ? h(
+                          'div',
+                          { className: 'wt-motion-body' },
+                          h(
+                            'div',
+                            { className: 'wt-motion-row' },
+                            h('span', { className: 'wt-motion-label' }, t('motionMode')),
+                            h(Select, {
+                              value: motionMode,
+                              onChange: (value) => setMotionMode(value),
+                              options: [
+                                { value: 'static', label: t('motionStatic') },
+                                { value: 'auto', label: t('motionAuto') },
+                                { value: 'auto+loop', label: t('motionLoop') },
+                              ],
+                            }),
+                          ),
+                          h(
+                            'button',
+                            { type: 'button', className: 'wt-btn', onClick: () => motionInput.current?.click() },
+                            t('motionUpload'),
+                          ),
+                          h('input', {
+                            ref: motionInput,
+                            type: 'file',
+                            accept: '.svg,image/svg+xml',
+                            className: 'wt-sr',
+                            onChange: (event) => importMotion(event.target.files?.[0]),
+                          }),
+                          h('div', { className: 'wt-motion-hint' }, t('motionHint')),
+                          motions.length
+                            ? motions.map((item) =>
+                                h(
+                                  'div',
+                                  { className: 'wt-motion-item', key: item.id },
+                                  h('b', null, item.name),
+                                  h('span', { className: 'wt-motion-meta' }, `${item.mode} · ${(item.svg.length / 1024).toFixed(1)} KB`),
+                                  h('button', { type: 'button', className: 'wt-style-use', onClick: () => insertMotion(item) }, t('motionInsert')),
+                                  h('button', { type: 'button', className: 'wt-style-use', onClick: () => copyMotionCode(item) }, t('motionCopy')),
+                                  h('button', { type: 'button', className: 'wt-style-del', onClick: () => removeMotion(item) }, '×'),
+                                ),
+                              )
+                            : h('div', { className: 'wt-style-empty' }, t('motionEmpty')),
+                          h('div', { className: 'wt-motion-foot' }, t('motionF12')),
+                        )
+                      : null,
+                  )
+                })(),
 
                 // 自定义装饰：上传 SVG → 自动归一化 → 按模式插入
                 h(
