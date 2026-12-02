@@ -13,7 +13,7 @@
 | A-03 | 实机截图 8 张 + `screenshots.json` | ✅ | — | 见 `assets/screenshots/` |
 | A-04 | 市场条目 YAML（`category: docs`） | ✅ | — | 已推到 fork 分支 |
 | A-05 | 仓库 About + `dsh-plugin` topic | ✅ | P0 | 你已完成 |
-| A-06 | 开市场 PR | ⬜ | P0 | 分支 `add-oWo1025-dsh-wechat-tool` 已就绪 |
+| A-06 | 开市场 PR | 🔄 | P0 | [#20505](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/20505) 已提交，等 CI 与 review |
 | A-07 | `npm publish` | ⬜ | P0 | 需你 `npm login` |
 | A-08 | 发布后在干净 profile 里装一遍验证 | ⬜ | P0 | 验证包内容与本地一致 |
 | A-09 | 截图尺寸统一（04/05/07/08 是裁图） | ⬜ | P2 | 市场若要求统一 1440×900 则需重截 |
