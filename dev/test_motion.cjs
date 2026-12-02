@@ -1,8 +1,9 @@
 // 动态 SVG 归一化与渲染的单测（不依赖 DOMParser）
 const fs = require('node:fs')
+const path = require('node:path')
 const vm = require('node:vm')
 
-const src = fs.readFileSync('E:/dsh/wechat-tool/client.js', 'utf8')
+const src = fs.readFileSync(path.join(__dirname, '..', 'client.js'), 'utf8')
 const start = src.indexOf("    const MOTION_KEY = 'dsh-wechat-typeset.motion.v1'")
 const end = src.indexOf('    /** 文风档案：存在 localStorage')
 if (start < 0 || end < 0) throw new Error('找不到动效模块')

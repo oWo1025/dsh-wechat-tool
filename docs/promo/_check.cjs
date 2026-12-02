@@ -2,7 +2,7 @@
 const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path')
 const ctx = vm.createContext({ window: {}, console })
 for (const n of ['themes.js', 'markdown.js', 'decorations.js', 'render.js', 'checker.js']) {
-  vm.runInContext(fs.readFileSync(path.join('E:/dsh/wechat-tool/vendor', n), 'utf8'), ctx, { filename: n })
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '..', 'vendor', n), 'utf8'), ctx, { filename: n })
 }
 const W = ctx.window
 for (const k of ['WeThemes', 'WeMarkdown', 'WeDecorations', 'WeRender', 'WeChecker']) ctx[k] = W[k]

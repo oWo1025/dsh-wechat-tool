@@ -1,10 +1,11 @@
 // 验证「整轮聚合」：多步骤回复要拼全，且不串到别的轮
 const fs = require('node:fs')
+const path = require('node:path')
 const vm = require('node:vm')
 
-const src = fs.readFileSync('E:/dsh/wechat-tool/client.js', 'utf8')
+const src = fs.readFileSync(path.join(__dirname, '..', 'client.js'), 'utf8')
 const start = src.indexOf('function blocksToMarkdown(')
-const end = src.indexOf('async function sendDraftToPanel(')
+const end = src.indexOf('function AssistantImportAction(')
 if (start < 0 || end < 0) throw new Error('找不到函数区间')
 const code = src.slice(start, end)
 

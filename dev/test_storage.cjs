@@ -1,8 +1,9 @@
 // 验证草稿存储层：分片、迁移、增量写、配额失败
 const fs = require('node:fs')
+const path = require('node:path')
 const vm = require('node:vm')
 
-const src = fs.readFileSync('E:/dsh/wechat-tool/client.js', 'utf8')
+const src = fs.readFileSync(path.join(__dirname, '..', 'client.js'), 'utf8')
 const start = src.indexOf("const DRAFTS_KEY = 'dsh-wechat-typeset.drafts.v1'")
 const end = src.indexOf('function newDraftId()')
 if (start < 0 || end < 0) throw new Error('找不到存储层代码')
