@@ -3017,6 +3017,9 @@ function buildStylePrompt(profile, target) {
         elementsLib: '元素库',
         locate: '定位',
         quotaFull: '存储已满，改动未保存',
+        imageStored: '图片已存入本机（预览可见）；复制到公众号前仍需上传素材库',
+        imageTooLarge: '图片超过 3 MB，未存入',
+        imageFailed: '图片存入失败',
         quotaHint: '浏览器本地存储写满，最近的改动没存进去。请导出备份，再删掉几篇文稿。',
         saveFailed: '保存失败',
         importBackupTitle: '导入备份会覆盖当前数据',
@@ -3182,6 +3185,9 @@ function buildStylePrompt(profile, target) {
         elementsLib: 'Elements',
         locate: 'Locate',
         quotaFull: 'Storage full — changes not saved',
+        imageStored: 'Image saved locally (preview only); upload it to the WeChat media library before publishing',
+        imageTooLarge: 'Image is larger than 3 MB',
+        imageFailed: 'Failed to store the image',
         quotaHint: 'Local storage is full. Export a backup and delete some drafts.',
         saveFailed: 'Save failed',
         importBackupTitle: 'Importing a backup overwrites everything',
@@ -5137,6 +5143,48 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         saveMotions(next)
       }
 
+      /** 粘贴图片：上传到宿主 images/，正文里插入本地地址（预览可见，发布前需上传素材库） */
+      const handlePasteImage = (event) => {
+        const items = event.clipboardData && event.clipboardData.items
+        if (!items) return
+        for (const item of items) {
+          if (!item.type || item.type.indexOf('image/') !== 0) continue
+          const blob = item.getAsFile()
+          if (!blob) continue
+          event.preventDefault()
+          if (blob.size > 3 * 1024 * 1024) {
+            flash(t('imageTooLarge'))
+            return
+          }
+          const reader = new FileReader()
+          reader.onload = async () => {
+            try {
+              const res = await fetch(`${ROUTE}/image`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'x-wt-client': 'wechat-typeset' },
+                body: JSON.stringify({ dataUrl: String(reader.result || '') }),
+              })
+              if (!res.ok) {
+                flash(t('imageFailed'))
+                return
+              }
+              const payload = await res.json()
+              const url = payload && payload.value && payload.value.url
+              if (!url) {
+                flash(t('imageFailed'))
+                return
+              }
+              insertSnippet({ md: `![](${url})` })
+              flash(t('imageStored'))
+            } catch {
+              flash(t('imageFailed'))
+            }
+          }
+          reader.readAsDataURL(blob)
+          return
+        }
+      }
+
       const removeStyle = (id) => {
         const next = styles.filter((item) => item.id !== id)
         setStyles(next)
@@ -6337,6 +6385,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               value: markdown,
               placeholder: t('placeholder'),
               spellCheck: false,
+              onPaste: handlePasteImage,
               onChange: (event) => {
                 commit(event.target.value)
                 setOnboarded(true)

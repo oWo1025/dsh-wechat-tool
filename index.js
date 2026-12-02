@@ -10,6 +10,7 @@
  * 这样宿主不会因为包解析不到而加载失败。
  */
 
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -18,7 +19,7 @@ import { dirname, join } from 'node:path'
 export const name = 'dsh-wechat-tool'
 
 /** 与 package.json 对齐，只用于 /health 自证。 */
-const VERSION = '0.28.0'
+const VERSION = '0.29.0'
 
 const ROUTE_PATH = '/dsh-wechat-tool'
 const BODY_LIMIT = 4 * 1024 * 1024
@@ -291,7 +292,75 @@ export function apply(ctx, rawConfig) {
       return
     }
 
-    if (pathname === `${ROUTE_PATH}/state`) {
+    // 本机图片托管：粘贴/拖入的图片存到 state 同级 images/，正文里用 /img/<hash>.<ext> 引用。
+  // 只做「预览可见」，不代替公众号素材库——复制到公众号仍要用户自己上传。
+  if (pathname.startsWith(`${ROUTE_PATH}/img/`) && (req.method === 'GET' || req.method === 'HEAD')) {
+    const name = decodeURIComponent(pathname.slice(`${ROUTE_PATH}/img/`.length))
+    if (!/^[a-f0-9]{16,64}\.(png|jpg|gif|webp)$/i.test(name)) {
+      sendJson(res, 400, { ok: false, error: 'bad-name' })
+      return
+    }
+    const imgDir = join(dirname(file), 'images')
+    try {
+      const buf = readFileSync(join(imgDir, name))
+      const type =
+        name.endsWith('.png') ? 'image/png'
+        : name.endsWith('.gif') ? 'image/gif'
+        : name.endsWith('.webp') ? 'image/webp'
+        : 'image/jpeg'
+      res.writeHead(200, {
+        'content-type': type,
+        'content-length': buf.length,
+        'cache-control': 'public, max-age=31536000, immutable',
+        'x-content-type-options': 'nosniff',
+      })
+      res.end(req.method === 'HEAD' ? undefined : buf)
+    } catch {
+      sendJson(res, 404, { ok: false, error: 'not-found' })
+    }
+    return
+  }
+
+  if (pathname === `${ROUTE_PATH}/image` && req.method === 'POST') {
+    try {
+      const text = await readBody(req, 8 * 1024 * 1024)
+      const payload = JSON.parse(text || '{}')
+      const dataUrl = typeof payload?.dataUrl === 'string' ? payload.dataUrl : ''
+      const m = /^data:image\/(png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl)
+      if (!m) {
+        sendJson(res, 400, { ok: false, error: 'bad-image' })
+        return
+      }
+      const ext = m[1] === 'jpeg' ? 'jpg' : m[1]
+      const buf = Buffer.from(m[2], 'base64')
+      if (buf.length === 0 || buf.length > 3 * 1024 * 1024) {
+        sendJson(res, 413, { ok: false, error: 'too-large', limit: 3 * 1024 * 1024 })
+        return
+      }
+      // 头字节校验：不接受伪装成图片的其它内容
+      const magic =
+        ext === 'png' ? buf[0] === 0x89 && buf[1] === 0x50
+        : ext === 'jpg' ? buf[0] === 0xff && buf[1] === 0xd8
+        : ext === 'gif' ? buf.slice(0, 3).toString('ascii') === 'GIF'
+        : buf.slice(8, 12).toString('ascii') === 'WEBP'
+      if (!magic) {
+        sendJson(res, 400, { ok: false, error: 'bad-image' })
+        return
+      }
+      const imgDir = join(dirname(file), 'images')
+      mkdirSync(imgDir, { recursive: true })
+      const hash = createHash('sha256').update(buf).digest('hex').slice(0, 32)
+      const filename = `${hash}.${ext}`
+      const target = join(imgDir, filename)
+      if (!existsSync(target)) writeFileSync(target, buf)
+      sendJson(res, 200, { ok: true, value: { url: `${ROUTE_PATH}/img/${filename}`, bytes: buf.length } })
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: 'image-failed', detail: String(error?.message || error).slice(0, 120) })
+    }
+    return
+  }
+
+  if (pathname === `${ROUTE_PATH}/state`) {
       if (req.method === 'GET') {
         const state = readState(file)
         sendJson(res, 200, { ok: true, value: state ?? normalizeState(null) })
