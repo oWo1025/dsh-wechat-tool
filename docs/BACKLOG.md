@@ -14,7 +14,7 @@
 | A-04 | 市场条目 YAML（`category: docs`） | ✅ | — | 已推到 fork 分支 |
 | A-05 | 仓库 About + `dsh-plugin` topic | ✅ | P0 | 你已完成 |
 | A-06 | 开市场 PR | 🔄 | P0 | [#20505](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/20505) 已提交，等 CI 与 review |
-| A-07 | `npm publish` | ⬜ | P2 | **可选**，非上架门槛。实测证据：同为 `oWo1025` 的 `dsh-prompt-input` 在 npm 上是 404，但在市场里可搜到、可安装（走 `github:owner/repo` 命令）。npm 的收益只是「一键安装 + 下载量统计 + 网站紧凑搜索索引」，不阻塞上架 |
+| A-07 | `npm publish` | 🔄 | P2 | **可选**，非上架门槛。已发 4 次均 403：`Two-factor authentication or granular access token with bypass 2fa enabled is required`。npm 账号名是 **`owo_1025`**（不是 oWo1025），设置页要用 `/settings/owo_1025/…`。下一步：建带「Bypass 2FA」的 Granular Token，或临时把 2FA 改为 Authorization only |
 | A-08 | 发布后在干净 profile 里装一遍验证 | ⬜ | P0 | 验证包内容与本地一致 |
 | A-09 | 截图尺寸统一（04/05/07/08 是裁图） | ⬜ | P2 | 市场若要求统一 1440×900 则需重截 |
 | A-10 | 打 git tag `v0.28.0` 并与 npm 版本对齐 | ⬜ | P2 | — |
