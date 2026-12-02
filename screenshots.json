@@ -1,0 +1,41 @@
+{
+  "name": "公众号助手 · dsh-wechat-tool",
+  "version": "0.27.0",
+  "screenshots": [
+    {
+      "file": "assets/screenshots/01-workbench.png",
+      "title": "工作台全貌",
+      "description": "左元素库 / 中 Markdown / 右 677px 预览，底栏显示体积与体检结果",
+      "width": 1920,
+      "height": 1032
+    },
+    {
+      "file": "assets/screenshots/02-elements.png",
+      "title": "元素库分组展开",
+      "description": "分组头为「图标 + 名称 + 胶囊数字」，展开时图标与数字变主题色",
+      "width": 1920,
+      "height": 1032
+    },
+    {
+      "file": "assets/screenshots/03-motion.png",
+      "title": "动效（动态 SVG）",
+      "description": "导入带 SMIL 的 SVG，三档模式 + 插入正文 / 复制动效代码",
+      "width": 1920,
+      "height": 1032
+    },
+    {
+      "file": "assets/screenshots/04-calendar.png",
+      "title": "排期日历",
+      "description": "把文稿拖到日期格子完成排期，同一天可放多篇",
+      "width": 1053,
+      "height": 774
+    },
+    {
+      "file": "assets/screenshots/05-palette.png",
+      "title": "自定义配色",
+      "description": "四色一组，支持系统取色或直接填 #rrggbb",
+      "width": 735,
+      "height": 630
+    }
+  ]
+}

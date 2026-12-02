@@ -14,6 +14,19 @@
 
 ---
 
+## 实机截图
+
+![工作台](assets/screenshots/01-workbench.png)
+
+| 元素库 | 动效 |
+|---|---|
+| ![元素库](assets/screenshots/02-elements.png) | ![动效](assets/screenshots/03-motion.png) |
+
+| 排期日历 | 自定义配色 |
+|---|---|
+| ![排期](assets/screenshots/04-calendar.png) | ![配色](assets/screenshots/05-palette.png) |
+
+
 ## 它解决什么问题
 
 公众号后台只给你字号、加粗、颜色几个按钮，但**渲染端接受的样式远不止这些**——限制在编辑器的 UI，不在渲染引擎。

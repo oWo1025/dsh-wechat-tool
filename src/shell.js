@@ -1252,7 +1252,10 @@ background:var(--wt-surface);color:var(--wt-ink);font-size:12.5px;cursor:pointer
 .wt-btn.wt-btn-primary:disabled{background:var(--wt-line);color:var(--wt-muted);cursor:not-allowed}
 .wt-body{flex:1;min-height:0;display:flex}
 .wt-pane{display:flex;flex-direction:column;min-width:0}
-.wt-pane-rail{flex:none;width:212px;border-right:1px solid var(--wt-line);background:var(--wt-surface);overflow-y:auto}
+.wt-pane-rail{flex:none;width:212px;border-right:1px solid var(--wt-line);background:var(--wt-surface);overflow-y:auto;display:flex;flex-direction:column}
+.wt-pane-rail > *{flex:none}
+.wt-group.is-custom{order:1}
+.wt-group.is-motion{order:2}
 .wt-pane-editor{flex:1;border-right:1px solid var(--wt-line);background:var(--wt-surface);position:relative}
 .wt-pane-preview{flex:none;width:717px;max-width:46%;background:var(--wt-canvas)}
 .wt-pane-head{flex:none;display:flex;align-items:center;gap:7px;padding:7px 12px;border-bottom:1px solid var(--wt-border);
@@ -1384,8 +1387,9 @@ border-top:1px solid var(--wt-border);padding-top:8px}
 .wt-motion-hint{font-size:11px;color:var(--wt-muted);line-height:1.65}
 .wt-motion-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .wt-motion-label{font-size:12px;color:var(--wt-muted)}
-.wt-motion-item{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--wt-border);font-size:12.5px}
+.wt-motion-item{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 0;border-top:1px solid var(--wt-border);font-size:12.5px}
 .wt-motion-meta{flex:none;font-size:11px;color:var(--wt-caption)}
+.wt-motion-item .wt-style-use,.wt-motion-item .wt-style-del{margin-left:0}
 .wt-motion-item b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wt-motion-foot{margin-top:10px;padding-top:8px;border-top:1px solid var(--wt-border);font-size:11.5px;color:var(--wt-muted);line-height:1.7}
 .wt-drafts-pop{position:absolute;right:12px;top:48px;z-index:8;width:min(380px,calc(100% - 24px));
@@ -3359,11 +3363,12 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                   )
                 }),
                 // 动效（动态 SVG）：和装饰一样就地展开，不弹浮层
+                // 用 order 排在「自定义装饰」之后（容器是 flex 列）
                 (() => {
                   const motionOpen = openGroups[t('motion')] === true
                   return h(
                     'div',
-                    { className: 'wt-group' },
+                    { className: 'wt-group is-motion' },
                     h(
                       'button',
                       {
@@ -3441,7 +3446,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                 // 自定义装饰：上传 SVG → 自动归一化 → 按模式插入
                 h(
                   'div',
-                  { className: 'wt-group' },
+                  { className: 'wt-group is-custom' },
                   h(
                     'button',
                     {
