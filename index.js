@@ -10,8 +10,9 @@
  * 这样宿主不会因为包解析不到而加载失败。
  */
 
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -19,7 +20,7 @@ import { dirname, join } from 'node:path'
 export const name = 'dsh-wechat-tool'
 
 /** 与 package.json 对齐，只用于 /health 自证。 */
-const VERSION = '1.0.1'
+const VERSION = '1.1.0'
 
 const ROUTE_PATH = '/dsh-wechat-tool'
 const BODY_LIMIT = 4 * 1024 * 1024
@@ -317,6 +318,63 @@ export function apply(ctx, rawConfig) {
       res.end(req.method === 'HEAD' ? undefined : buf)
     } catch {
       sendJson(res, 404, { ok: false, error: 'not-found' })
+    }
+    return
+  }
+
+  // 已存图片列表（名称 / 大小 / 时间 / 访问地址）
+  if (pathname === `${ROUTE_PATH}/images` && (req.method === 'GET' || req.method === 'HEAD')) {
+    const imgDir = join(dirname(file), 'images')
+    let names = []
+    try {
+      names = readdirSync(imgDir).filter((n) => /^[a-f0-9]{16,64}\.(png|jpg|gif|webp)$/i.test(n))
+    } catch {
+      names = []
+    }
+    const items = names
+      .map((n) => {
+        try {
+          const st = statSync(join(imgDir, n))
+          return { name: n, bytes: st.size, at: st.mtimeMs, url: `${ROUTE_PATH}/img/${n}` }
+        } catch {
+          return null
+        }
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.at - a.at)
+    sendJson(res, 200, { ok: true, value: { dir: imgDir, total: items.reduce((n, i) => n + i.bytes, 0), items } })
+    return
+  }
+
+  // 删除一张已存图片
+  if (pathname === `${ROUTE_PATH}/images/delete` && req.method === 'POST') {
+    try {
+      const text = await readBody(req, 64 * 1024)
+      const payload = JSON.parse(text || '{}')
+      const name = typeof payload?.name === 'string' ? payload.name : ''
+      if (!/^[a-f0-9]{16,64}\.(png|jpg|gif|webp)$/i.test(name)) {
+        sendJson(res, 400, { ok: false, error: 'bad-name' })
+        return
+      }
+      rmSync(join(dirname(file), 'images', name), { force: true })
+      sendJson(res, 200, { ok: true })
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: 'delete-failed', detail: String(error?.message || error).slice(0, 120) })
+    }
+    return
+  }
+
+  // 在资源管理器里打开图片目录（只打开固定路径，不接受用户传入路径）
+  if (pathname === `${ROUTE_PATH}/images/open` && req.method === 'POST') {
+    const imgDir = join(dirname(file), 'images')
+    try {
+      mkdirSync(imgDir, { recursive: true })
+      // Windows 用 explorer，macOS 用 open，Linux 用 xdg-open
+      const cmd = process.platform === 'win32' ? 'explorer' : process.platform === 'darwin' ? 'open' : 'xdg-open'
+      execFile(cmd, [imgDir], () => {})
+      sendJson(res, 200, { ok: true, value: { dir: imgDir } })
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: 'open-failed', detail: String(error?.message || error).slice(0, 120) })
     }
     return
   }

@@ -250,6 +250,25 @@ window.__ModuleLoader__.load({
         imageStored: '图片已存入本机（预览可见）；复制到公众号前仍需上传素材库',
         imageTooLarge: '图片超过 3 MB，未存入',
         imageFailed: '图片存入失败',
+        imgPanel: '图片',
+        imgPanelTitle: '本机图片',
+        imgPanelHint: (n, size) => `已存 ${n} 张，占用 ${size}。这些图只在预览里可见，发布前要上传公众号素材库。`,
+        imgOpenDir: '打开文件夹',
+        imgNoneInDoc: '正文里还没有本机图片',
+        imgStoredTitle: '已存图片',
+        imgEmpty: '还没有存过图片。在编辑器里粘贴截图即可。',
+        imgInsert: '插入',
+        imgReplaceTitle: '把本机图片换成本地素材库链接（mmbiz.qpic.cn）',
+        imgReplaceApply: '全部替换',
+        imgReplaceEmpty: '还没有填写任何链接',
+        imgReplaced: (n) => `已替换 ${n} 处图片链接`,
+        imgWarnTitle: '正文里有本机图片',
+        imgWarnBody: (n) => `有 ${n} 张图片存在本机，复制到公众号后会失效。\n建议先在素材库上传，再用「图片」面板替换链接。`,
+        imgWarnGo: '去处理图片',
+        copyAnyway: '仍然复制',
+        imgDeleteConfirm: (name) => `删除本机图片「${name}」？正文里引用它会变成裂图。`,
+        imgDeleteFailed: '删除失败',
+        imgOpenFailed: '打开文件夹失败',
         quotaHint: '浏览器本地存储写满，最近的改动没存进去。请导出备份，再删掉几篇文稿。',
         saveFailed: '保存失败',
         importBackupTitle: '导入备份会覆盖当前数据',
@@ -418,6 +437,25 @@ window.__ModuleLoader__.load({
         imageStored: 'Image saved locally (preview only); upload it to the WeChat media library before publishing',
         imageTooLarge: 'Image is larger than 3 MB',
         imageFailed: 'Failed to store the image',
+        imgPanel: 'Images',
+        imgPanelTitle: 'Local images',
+        imgPanelHint: (n, size) => `${n} image(s) stored, ${size}. They only render in the preview — upload them to the WeChat media library before publishing.`,
+        imgOpenDir: 'Open folder',
+        imgNoneInDoc: 'No local images in the draft yet',
+        imgStoredTitle: 'Stored images',
+        imgEmpty: 'Nothing stored yet — paste a screenshot into the editor.',
+        imgInsert: 'Insert',
+        imgReplaceTitle: 'Replace local images with media-library URLs (mmbiz.qpic.cn)',
+        imgReplaceApply: 'Replace all',
+        imgReplaceEmpty: 'No URL filled in',
+        imgReplaced: (n) => `Replaced ${n} image link(s)`,
+        imgWarnTitle: 'The draft uses local images',
+        imgWarnBody: (n) => `${n} image(s) live on this machine and will break once pasted into WeChat.\nUpload them to the media library, then use the Images panel to replace the links.`,
+        imgWarnGo: 'Fix images',
+        copyAnyway: 'Copy anyway',
+        imgDeleteConfirm: (name) => `Delete local image “${name}”? References to it will break.`,
+        imgDeleteFailed: 'Delete failed',
+        imgOpenFailed: 'Could not open the folder',
         quotaHint: 'Local storage is full. Export a backup and delete some drafts.',
         saveFailed: 'Save failed',
         importBackupTitle: 'Importing a backup overwrites everything',
@@ -1391,6 +1429,16 @@ border-top:1px solid var(--wt-border);padding-top:8px}
 .wt-cal-foot .wt-cal-draft{width:auto;max-width:130px;background:var(--wt-hover);color:var(--wt-ink)}
 .wt-cal-empty{font-size:11.5px;color:var(--wt-caption)}
 .wt-draft-date{flex:none;width:118px;height:26px;font-size:11.5px;padding:0 4px}
+.wt-img-pop{position:absolute;right:12px;top:48px;z-index:9;width:min(560px,calc(100% - 24px));
+max-height:70vh;overflow:auto;background:var(--wt-surface);border:1px solid var(--wt-line);border-radius:12px;
+box-shadow:var(--wt-elev-prominent),inset 0 0 0 .5px var(--wt-border);padding:12px 14px}
+.wt-img-sec{margin:10px 0 6px;font-size:12px;font-weight:600;color:var(--wt-muted)}
+.wt-img-row{display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--wt-border);font-size:12px}
+.wt-img-thumb{flex:none;width:34px;height:34px;border-radius:6px;background:#f2f4f7 center/cover no-repeat;
+border:1px solid var(--wt-border)}
+.wt-img-name{flex:none;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--wt-caption)}
+.wt-img-meta{flex:none;color:var(--wt-muted);font-size:11px}
+.wt-img-input{flex:1;min-width:120px;height:26px;font-size:11.5px}
 .wt-motion-body{display:flex;flex-direction:column;gap:6px;padding:0 10px 10px}
 .wt-motion-hint{font-size:11px;color:var(--wt-muted);line-height:1.65}
 .wt-motion-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -1764,6 +1812,9 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [linkUrl, setLinkUrl] = useState('')
       const [motions, setMotions] = useState(() => loadMotions())
       const [motionMode, setMotionMode] = useState('auto+loop')
+      const [imgList, setImgList] = useState([])
+      const [imgTotal, setImgTotal] = useState(0)
+      const [imgReplace, setImgReplace] = useState({})
       const motionInput = useRef(null)
       const [profileView, setProfileView] = useState(null)
       const [clipConflict, setClipConflict] = useState(null)
@@ -2417,6 +2468,73 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         }
       }
 
+      /** 拉取宿主已存图片列表 */
+      const loadImages = async () => {
+        try {
+          const res = await fetch(`${ROUTE}/images`, { headers: { 'x-wt-client': 'wechat-typeset' } })
+          if (!res.ok) return
+          const payload = await res.json()
+          const value = (payload && payload.value) || {}
+          setImgList(Array.isArray(value.items) ? value.items : [])
+          setImgTotal(typeof value.total === 'number' ? value.total : 0)
+        } catch {
+          /* 拿不到就当空 */
+        }
+      }
+
+      /** 打开图片目录（路径由宿主决定，前端不传路径） */
+      const openImageDir = async () => {
+        try {
+          await fetch(`${ROUTE}/images/open`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-wt-client': 'wechat-typeset' },
+            body: '{}',
+          })
+        } catch {
+          flash(t('imgOpenFailed'))
+        }
+      }
+
+      const deleteImage = async (item) => {
+        const yes = await askConfirm({
+          title: t('remove'),
+          message: t('imgDeleteConfirm', item.name),
+          primary: t('remove'),
+          danger: true,
+        })
+        if (!yes) return
+        try {
+          await fetch(`${ROUTE}/images/delete`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-wt-client': 'wechat-typeset' },
+            body: JSON.stringify({ name: item.name }),
+          })
+          loadImages()
+        } catch {
+          flash(t('imgDeleteFailed'))
+        }
+      }
+
+      /** 把正文里的本机图片地址换成用户填的 mmbiz 链接 */
+      const applyImgReplace = () => {
+        let next = markdown
+        let changed = 0
+        Object.keys(imgReplace).forEach((local) => {
+          const target = String(imgReplace[local] || '').trim()
+          if (!target) return
+          if (next.indexOf(local) === -1) return
+          next = next.split(local).join(target)
+          changed += 1
+        })
+        if (!changed) {
+          flash(t('imgReplaceEmpty'))
+          return
+        }
+        commit(next)
+        setImgReplace({})
+        flash(t('imgReplaced', changed))
+      }
+
       const removeStyle = (id) => {
         const next = styles.filter((item) => item.id !== id)
         setStyles(next)
@@ -2444,6 +2562,20 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             danger: true,
           })
           if (!proceed) return
+        }
+        // 正文里还有本机图片时先提醒：它们粘到公众号会失效
+        const localImgs = Array.from(new Set(markdown.match(/\/dsh-wechat-tool\/img\/[a-f0-9]{16,64}\.(?:png|jpg|gif|webp)/g) || []))
+        if (localImgs.length) {
+          const proceed = await askConfirm({
+            title: t('imgWarnTitle'),
+            message: t('imgWarnBody', localImgs.length),
+            primary: t('imgWarnGo'),
+            secondary: t('copyAnyway'),
+          })
+          if (!proceed) {
+            setPop('images')
+            return
+          }
         }
         const ok = await copyRichText(rendered.html, markdown)
         setCopied(ok ? 'copied' : 'copyFailed')
@@ -3208,6 +3340,63 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             )
           : null,
 
+        pop === 'images'
+          ? h(
+              'div',
+              { className: 'wt-img-pop' },
+              h(
+                'div',
+                { className: 'wt-palette-head' },
+                h('span', { className: 'wt-palette-title' }, t('imgPanelTitle')),
+                h('div', { className: 'wt-spacer' }),
+                h('button', { type: 'button', className: 'wt-btn', onClick: openImageDir }, t('imgOpenDir')),
+                h('button', { type: 'button', className: 'wt-btn', onClick: () => { loadImages(); } }, t('refresh')),
+                h('button', { type: 'button', className: 'wt-btn', onClick: () => setPop('') }, t('close')),
+              ),
+              h('div', { className: 'wt-palette-hint' }, t('imgPanelHint', imgList.length, vendor.checker.formatBytes(imgTotal))),
+              (() => {
+                const locals = Array.from(
+                  new Set(markdown.match(/\/dsh-wechat-tool\/img\/[a-f0-9]{16,64}\.(?:png|jpg|gif|webp)/g) || []),
+                )
+                if (!locals.length) return h('div', { className: 'wt-style-empty' }, t('imgNoneInDoc'))
+                return h(
+                  'div',
+                  null,
+                  h('div', { className: 'wt-img-sec' }, t('imgReplaceTitle')),
+                  locals.map((local) =>
+                    h(
+                      'div',
+                      { className: 'wt-img-row', key: local },
+                      h('span', { className: 'wt-img-thumb', style: { backgroundImage: `url(${local})` } }),
+                      h('span', { className: 'wt-img-name' }, local.split('/').pop()),
+                      h('input', {
+                        className: 'wt-input wt-img-input',
+                        placeholder: 'https://mmbiz.qpic.cn/…',
+                        value: imgReplace[local] || '',
+                        onChange: (event) => setImgReplace((prev) => ({ ...prev, [local]: event.target.value })),
+                      }),
+                    ),
+                  ),
+                  h('button', { type: 'button', className: 'wt-btn wt-btn-primary', onClick: applyImgReplace }, t('imgReplaceApply')),
+                )
+              })(),
+              h('div', { className: 'wt-img-sec' }, t('imgStoredTitle')),
+              imgList.length
+                ? imgList.slice(0, 40).map((item) =>
+                    h(
+                      'div',
+                      { className: 'wt-img-row', key: item.name },
+                      h('span', { className: 'wt-img-thumb', style: { backgroundImage: `url(${item.url})` } }),
+                      h('span', { className: 'wt-img-name' }, item.name),
+                      h('span', { className: 'wt-img-meta' }, vendor.checker.formatBytes(item.bytes)),
+                      h('button', { type: 'button', className: 'wt-style-use', onClick: () => insertSnippet({ md: `![](${item.url})` }) }, t('imgInsert')),
+                      h('button', { type: 'button', className: 'wt-style-del', onClick: () => deleteImage(item) }, '×'),
+                    ),
+                  )
+                : h('div', { className: 'wt-style-empty' }, t('imgEmpty')),
+            )
+          : null,
+
         styleOpen
           ? h(
               'div',
@@ -3587,6 +3776,20 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               h('div', { className: 'wt-spacer' }),
               h('button', { type: 'button', className: 'wt-btn', onClick: () => setRailOpen((v) => !v) }, railOpen ? t('railHide') : t('rail')),
               h('button', { type: 'button', className: 'wt-btn', onClick: readClipboard, title: t('pasteHint') }, t('pasteClipboard')),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'wt-btn',
+                  onClick: () => {
+                    const next = pop === 'images' ? '' : 'images'
+                    setPop(next)
+                    if (next) loadImages()
+                  },
+                  title: t('imgPanelTitle'),
+                },
+                t('imgPanel'),
+              ),
               h(
                 'button',
                 { type: 'button', className: 'wt-btn', onClick: () => fileInput.current?.click(), title: t('importHint') },
