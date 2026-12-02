@@ -271,6 +271,7 @@ window.__ModuleLoader__.load({
         draftManage: '管理文稿',
         draftManageHint: '双击名称改名；点名称切过去编辑；× 删除（删除后不可恢复）。',
         draftRenameHint: '双击改名',
+        draftRename: '改名',
         draftDeleteConfirm: (name) => `删除「${name}」？文稿内容会一起删掉，不可恢复。`,
         removeConfirm: '删除这个自定义装饰？已插入的正文不受影响。',
         style: '文风',
@@ -435,6 +436,7 @@ window.__ModuleLoader__.load({
         draftManage: 'Manage drafts',
         draftManageHint: 'Double-click a name to rename; click to switch; × deletes it for good.',
         draftRenameHint: 'Double-click to rename',
+        draftRename: 'Rename',
         draftDeleteConfirm: (name) => `Delete “${name}”? Its content goes with it.`,
         removeConfirm: 'Remove this decoration? Text already inserted is unaffected.',
         style: 'Voice',
@@ -1261,7 +1263,7 @@ font:13.5px/1.85 ui-monospace,SFMono-Regular,Menlo,Consolas,"PingFang SC",monosp
 .wt-paper{background:#fff!important;width:677px;max-width:100%;margin:0 auto;background:var(--wt-surface);border:1px solid var(--wt-border);
 border-radius:10px;padding:22px 26px;min-height:120px}
 .wt-empty{color:var(--wt-muted);font-size:13px;text-align:center;padding:60px 0}
-.wt-foot{flex:none;display:flex;align-items:center;gap:11px;padding:6px 14px;border-top:1px solid var(--wt-line);
+.wt-foot{flex:none;display:flex;align-items:center;gap:11px;flex-wrap:wrap;row-gap:4px;padding:6px 14px;border-top:1px solid var(--wt-line);
 background:var(--wt-surface);font-size:12px;color:var(--wt-muted);overflow:hidden}
 .wt-badge{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;border-radius:999px}
 .wt-dot{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-state-success,#12b76a)}
@@ -1310,7 +1312,7 @@ padding:7px 10px;cursor:pointer;max-width:190px}
 .wt-help-tip{font-size:12px;color:var(--wt-muted);margin-right:4px}
 .wt-help-link{font-size:12px;color:#4d6bfe;text-decoration:underline;text-underline-offset:2px;font-weight:600}
 .wt-help-link:hover{text-decoration:underline}
-.wt-help{position:absolute;right:12px;top:48px;z-index:5;width:340px;background:var(--wt-surface);
+.wt-help{position:absolute;right:12px;top:48px;z-index:5;width:min(340px, calc(100% - 24px));background:var(--wt-surface);
 border:1px solid var(--wt-line);border-radius:12px;box-shadow:var(--wt-elev-soft);padding:13px 15px}
 .wt-help h4{margin:0 0 7px;font-size:13px;font-weight:650}
 .wt-help ol{margin:0;padding-left:17px;font-size:12.5px;line-height:1.7}
@@ -3049,6 +3051,16 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                         item.name,
                         h('span', { className: 'wt-draft-meta' }, charCount(item.markdown.length)),
                       ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'wt-style-use',
+                      title: t('draftRenameHint'),
+                      onClick: () => setEditingDraft(item.id),
+                    },
+                    t('draftRename'),
+                  ),
                   h('input', {
                     type: 'date',
                     className: 'wt-input wt-draft-date',
@@ -3187,6 +3199,8 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                 multiple: true,
                 accept: '.md,.markdown,.txt',
                 className: 'wt-sr',
+              tabIndex: -1,
+              'aria-hidden': true,
                 onChange: (event) => learnStyle(event.target.files),
               }),
               styles.length
@@ -3400,6 +3414,8 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                             type: 'file',
                             accept: '.svg,image/svg+xml',
                             className: 'wt-sr',
+              tabIndex: -1,
+              'aria-hidden': true,
                             onChange: (event) => importMotion(event.target.files?.[0]),
                           }),
                           h('div', { className: 'wt-motion-hint' }, t('motionHint')),
@@ -3527,10 +3543,16 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               type: 'file',
               accept: '.md,.markdown,.txt,.html,.htm,text/markdown,text/plain,text/html',
               className: 'wt-sr',
+              tabIndex: -1,
+              'aria-hidden': true,
               onChange: (event) => readFile(event.target.files?.[0]),
             }),
-            h('input', { ref: bakInput, type: 'file', accept: '.json,application/json', className: 'wt-sr', onChange: (event) => importBackup(event.target.files?.[0]) }),
-            h('input', { ref: svgInput, type: 'file', accept: '.svg,image/svg+xml', className: 'wt-sr', onChange: (event) => addCustomDeco(event.target.files?.[0]) }),
+            h('input', { ref: bakInput, type: 'file', accept: '.json,application/json', className: 'wt-sr',
+              tabIndex: -1,
+              'aria-hidden': true, onChange: (event) => importBackup(event.target.files?.[0]) }),
+            h('input', { ref: svgInput, type: 'file', accept: '.svg,image/svg+xml', className: 'wt-sr',
+              tabIndex: -1,
+              'aria-hidden': true, onChange: (event) => addCustomDeco(event.target.files?.[0]) }),
             onboarding,
             h('textarea', {
               ref: taRef,
@@ -3622,9 +3644,9 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           'div',
           { className: 'wt-foot' },
           notice
-            ? h('span', { className: 'wt-copy-tip' }, notice)
+            ? h('span', { className: 'wt-copy-tip', role: 'status', 'aria-live': 'polite' }, notice)
             : showCopyTip
-              ? h('span', { className: 'wt-copy-tip' }, t('copyTip'))
+              ? h('span', { className: 'wt-copy-tip', role: 'status' }, t('copyTip'))
               : [
                   h('span', { className: 'wt-badge', key: 'chars' }, `${chars} ${t('chars')}`),
                   h(
@@ -3769,7 +3791,13 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
      * 所有需要用户确认的地方都走它，避免系统原生 confirm 的复古观感。
      */
     function ConfirmDialog(props) {
+      // 早退放在这里会把 hook 数量搞乱（下面有 useEffect），所以判空后交给内部组件
       if (!props || !props.open) return null
+      return React.createElement(ConfirmDialogBox, props)
+    }
+
+    /** 对话框实现：只在打开时挂载，钩子数量恒定。 */
+    function ConfirmDialogBox(props) {
       const zh = currentLang() === 'zh'
       const btnBase = { height: 30, padding: '0 13px', borderRadius: 8, fontSize: 12.5, cursor: 'pointer', fontFamily: 'inherit' }
       const primary = {
@@ -3784,6 +3812,35 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const ghost = { ...btnBase, border: '1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12))', background: 'transparent', color: 'inherit' }
       const close = () => (props.onClose ? props.onClose() : null)
 
+      // 焦点管理：打开时把焦点送进对话框，Tab 在对话框内循环，关闭后还原
+      const boxRef = React.useRef(null)
+      React.useEffect(() => {
+        const previous = document.activeElement
+        const box = boxRef.current
+        const first = box && box.querySelector('button')
+        if (first && typeof first.focus === 'function') first.focus()
+        const onKey = (event) => {
+          if (event.key !== 'Tab' || !boxRef.current) return
+          const items = boxRef.current.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
+          if (!items.length) return
+          const list = Array.from(items)
+          const head = list[0]
+          const tail = list[list.length - 1]
+          if (event.shiftKey && document.activeElement === head) {
+            event.preventDefault()
+            tail.focus()
+          } else if (!event.shiftKey && document.activeElement === tail) {
+            event.preventDefault()
+            head.focus()
+          }
+        }
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('keydown', onKey)
+          if (previous && typeof previous.focus === 'function') previous.focus()
+        }
+      }, [])
+
       return React.createElement(
         'div',
         { onClick: close, style: { position: 'fixed', inset: 0, zIndex: 9998, background: 'var(--dsw-alias-bg-mask-1,rgba(15,17,20,.32))', display: 'grid', placeItems: 'center' } },
@@ -3794,7 +3851,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             role: 'dialog',
             'aria-modal': 'true',
             style: {
-              width: 380,
+              width: 'min(380px, calc(100% - 24px))',
               background: 'var(--dsw-alias-bg-layer-2,#fff)',
               color: 'var(--dsw-alias-label-primary,#1f2328)',
               border: '1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.08))',
@@ -3869,7 +3926,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             role: 'dialog',
             'aria-modal': 'true',
             style: {
-              width: 400,
+              width: 'min(400px, calc(100% - 24px))',
               maxHeight: '70vh',
               display: 'flex',
               flexDirection: 'column',
@@ -3962,6 +4019,54 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       }, [open])
       const options = props.options || []
       const current = options.find((item) => String(item.value) === String(props.value))
+      const [active, setActive] = React.useState(-1)
+
+      /** 键盘操作：↑↓ 移动、Home/End 跳首尾、Enter/空格 选中、Esc 关闭 */
+      const onKeyDown = (event) => {
+        const last = options.length - 1
+        if (event.key === 'Escape') {
+          setOpen(false)
+          setActive(-1)
+          return
+        }
+        if (event.key === 'Enter' || event.key === ' ') {
+          if (!open) {
+            setOpen(true)
+            setActive(Math.max(0, options.findIndex((item) => String(item.value) === String(props.value))))
+          } else if (active >= 0 && active <= last) {
+            const picked = options[active]
+            if (picked && props.onChange) props.onChange(picked.value)
+            setOpen(false)
+            setActive(-1)
+          }
+          event.preventDefault()
+          return
+        }
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault()
+          if (!open) {
+            setOpen(true)
+            const index = options.findIndex((item) => String(item.value) === String(props.value))
+            setActive(Math.max(0, index))
+            return
+          }
+          const step = event.key === 'ArrowDown' ? 1 : -1
+          setActive((prev) => {
+            const from = prev < 0 ? 0 : prev
+            const next = from + step
+            if (next < 0) return last
+            if (next > last) return 0
+            return next
+          })
+          return
+        }
+        if (event.key === 'Home' || event.key === 'End') {
+          if (!open) return
+          event.preventDefault()
+          setActive(event.key === 'Home' ? 0 : last)
+        }
+      }
+      const listProps = { role: 'listbox' }
       return React.createElement(
         'div',
         { className: 'wt-dd', ref: boxRef },
@@ -3971,6 +4076,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             type: 'button',
             className: open ? 'wt-dd-btn is-open' : 'wt-dd-btn',
             onClick: () => setOpen((value) => !value),
+            onKeyDown,
             'aria-haspopup': 'listbox',
             'aria-expanded': open,
           },
