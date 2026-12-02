@@ -17,6 +17,7 @@
 | A-07 | `npm publish` | ✅ | — | **0.28.0 已发布**：19 个文件 / 757,542 B / `sha512-DM9TD/…`。2FA 是安全密钥（无 OTP），用「Bypass 2FA + Read and write (publish and stage)」的 Granular Token 发布成功；该 token 类型 2027-01 起不能再发布，之后改用 Trusted Publishing |
 | A-08 | 发布后在干净 profile 里装一遍验证 | ✅ | — | 已装 1.0.0（spec 精确 `1.0.0`，node_modules 版本 1.0.0）；待验：粘贴截图 → 预览可见 |
 | A-13 | 配 Trusted Publishing（打 tag 自动发 npm） | ✅ | — | 2026-12-02 16:36 首次自动发布成功：publish #1 20 秒跑完，npm 上 1.0.1 的 _npmUser = GitHub Actions <npm-oidc-no-reply@github.com>（OIDC 生效），Trusted Publisher 状态转为已验证。本地因 2FA 已无法 publish，一律走 CI |
+| A-14 | 说明：市场「检查更新」有 24 小时新鲜发布保护 | ✅ | — | dshmarket 的 DEFAULT_RELEASE_AGE_WINDOW_MS = 24h：新版本发布后 24 小时内**不提示更新**，防止刚发的恶意版本被自动拉取。profile 的 pnpm-workspace.yaml 里 minimumReleaseAgeExclude 可按版本豁免（当前含 dsh-wechat-tool@1.0.0）。所以发版后徽章约一天后才出现；要立刻升就用 包名@版本 显式安装 |
 | A-11 | 弃用 npm 上的 `0.0.0-stage` 占位版本 | ⬜ | P3 | `npm deprecate dsh-wechat-tool@0.0.0-stage "placeholder; use latest"`（需重新 login） |
 | A-12 | 版本升到 `1.0.0`，让更新提示正常工作 | ✅ | — | 已发 1.0.0。实测：`^0.28.0` 这种**范围声明不会被更新探测器标记**（1.0.0 已发布也查不到）；现在 spec 是精确 `1.0.0`，与市场内其他插件一致，下次发 1.0.1 就会出现「更新」徽章 |
 | A-09 | 截图尺寸统一（04/05/07/08 是裁图） | ⬜ | P2 | 市场若要求统一 1440×900 则需重截 |
