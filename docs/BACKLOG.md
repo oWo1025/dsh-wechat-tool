@@ -14,10 +14,11 @@
 | A-04 | 市场条目 YAML（`category: docs`） | ✅ | — | 已推到 fork 分支 |
 | A-05 | 仓库 About + `dsh-plugin` topic | ✅ | P0 | 你已完成 |
 | A-06 | 开市场 PR | 🔄 | P0 | [#20505](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/20505) 已提交，等 CI 与 review |
-| A-07 | `npm publish` | 🔄 | P2 | **可选**，非上架门槛。已发 4 次均 403：`Two-factor authentication or granular access token with bypass 2fa enabled is required`。npm 账号名是 **`owo_1025`**（不是 oWo1025），设置页要用 `/settings/owo_1025/…`。下一步：建带「Bypass 2FA」的 Granular Token，或临时把 2FA 改为 Authorization only |
-| A-08 | 发布后在干净 profile 里装一遍验证 | ⬜ | P0 | 验证包内容与本地一致 |
+| A-07 | `npm publish` | ✅ | — | **0.28.0 已发布**：19 个文件 / 757,542 B / `sha512-DM9TD/…`。2FA 是安全密钥（无 OTP），用「Bypass 2FA + Read and write (publish and stage)」的 Granular Token 发布成功；该 token 类型 2027-01 起不能再发布，之后改用 Trusted Publishing |
+| A-08 | 发布后在干净 profile 里装一遍验证 | ⬜ | P0 | `dsh plugin --profile desktop add dsh-wechat-tool`（npm 版本）或 `github:oWo1025/dsh-wechat-tool` |
+| A-11 | 弃用 npm 上的 `0.0.0-stage` 占位版本 | ⬜ | P3 | `npm deprecate dsh-wechat-tool@0.0.0-stage "placeholder; use latest"`（需重新 login） |
 | A-09 | 截图尺寸统一（04/05/07/08 是裁图） | ⬜ | P2 | 市场若要求统一 1440×900 则需重截 |
-| A-10 | 打 git tag `v0.28.0` 并与 npm 版本对齐 | ⬜ | P2 | — |
+| A-10 | 打 git tag `v0.28.0` 并与 npm 版本对齐 | ✅ | — | tag 已推送；npm `latest` = 0.28.0 |
 
 ## 二、借鉴竞品的功能
 
