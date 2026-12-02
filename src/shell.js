@@ -328,6 +328,7 @@ window.__ModuleLoader__.load({
         pasteHint: '把复制到的对话内容直接读进来',
         exportHtml: '导出 HTML',
         help: '帮助',
+        helpLabel: '使用说明',
         helpTitle: '三分钟上手',
         aiTitle: '去 AI 味',
         aiNote: '以下为确定性规则匹配结果，仅供参考，不必全部照改。',
@@ -491,6 +492,7 @@ window.__ModuleLoader__.load({
         pasteHint: 'Bring copied conversation text straight in',
         exportHtml: 'Export HTML',
         help: 'Help',
+        helpLabel: 'Guide',
         helpTitle: 'Three-minute start',
         aiTitle: 'Remove AI tone',
         aiNote: 'Deterministic rule matches — for reference only, no need to fix every one.',
@@ -623,13 +625,16 @@ window.__ModuleLoader__.load({
      * 未闭合 `<iframe srcdoc>`、实体编码的 `javascript:` 绕过，且会误删正文里的
      * 文本节点（把代码示例改坏）。白名单之外的元素整体丢弃，属性逐个校验。
      */
+    // 注意：HTML 解析器会把 SVG 标签名小写化（animateTransform → animatetransform），
+    // 所以这份白名单必须按小写比较，否则动画元素会被当成未知标签整段删除。
     const ALLOWED_TAGS = new Set([
       'p', 'br', 'hr', 'div', 'section', 'span', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'ins',
       'sub', 'sup', 'small', 'code', 'pre', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
       'ul', 'ol', 'li', 'a', 'img', 'figure', 'figcaption', 'table', 'thead', 'tbody', 'tfoot',
       'tr', 'th', 'td', 'caption', 'colgroup', 'col', 'mark', 'dl', 'dt', 'dd',
       'svg', 'g', 'defs', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'use',
-      'animate', 'animateTransform', 'animateMotion', 'set',
+      'animate', 'animatetransform', 'animatemotion', 'set',
+      'lineargradient', 'radialgradient', 'clippath', 'textpath', 'marker', 'pattern', 'symbol',
       'text', 'tspan', 'linearGradient', 'radialGradient', 'stop', 'clipPath', 'mask', 'title', 'desc',
     ])
     const ALLOWED_ATTRS = new Set([
@@ -644,8 +649,12 @@ window.__ModuleLoader__.load({
       'attributeName', 'attributeType', 'from', 'to', 'values', 'dur', 'begin', 'end',
       'repeatCount', 'repeatDur', 'calcMode', 'keyTimes', 'keySplines', 'keyPoints',
       'additive', 'accumulate', 'restart', 'by', 'rotate', 'path', 'type', 'mode',
+      'attributename', 'attributetype', 'keytimes', 'keysplines', 'keypoints',
+      'repeatcount', 'repeatdur', 'calcmode',
     ])
     const SAFE_URL = /^(https?:|mailto:|tel:|#)/i
+    const ALLOWED_TAG_SET = new Set(Array.from(ALLOWED_TAGS, (t) => String(t).toLowerCase()))
+    const ALLOWED_ATTR_SET = new Set(Array.from(ALLOWED_ATTRS, (a) => String(a).toLowerCase()))
 
     function sanitizeHtml(html) {
       const raw = String(html || '')
@@ -656,7 +665,7 @@ window.__ModuleLoader__.load({
         const walk = (node) => {
           for (const child of Array.from(node.children || [])) {
             const tag = String(child.tagName || '').toLowerCase()
-            if (!ALLOWED_TAGS.has(tag)) {
+            if (!ALLOWED_TAG_SET.has(tag)) {
               child.remove()
               continue
             }
@@ -676,7 +685,7 @@ window.__ModuleLoader__.load({
                 child.removeAttribute(attr.name)
                 continue
               }
-              if (!ALLOWED_ATTRS.has(name)) {
+              if (!ALLOWED_ATTR_SET.has(name)) {
                 child.removeAttribute(attr.name)
                 continue
               }
@@ -1259,7 +1268,15 @@ background:var(--wt-surface);font-size:12px;color:var(--wt-muted);overflow:hidde
 .wt-group-head{width:100%;display:flex;align-items:center;gap:6px;padding:8px 12px;border:0;background:transparent;
 color:var(--wt-ink);font-size:12.5px;font-weight:600;cursor:pointer;text-align:left}
 .wt-group-head:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04))}
-.wt-caret{width:10px;color:var(--wt-muted);font-size:10px}
+.wt-caret{width:10px;color:var(--wt-muted);font-size:10px;flex:none}
+.wt-group-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wt-group-icon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;
+border-radius:6px;background:var(--wt-hover);color:var(--wt-muted);transition:background .15s ease,color .15s ease}
+.wt-group-icon.is-open{background:var(--wt-accent);color:#fff}
+.wt-group-count{flex:none;min-width:20px;height:18px;padding:0 6px;border-radius:999px;
+background:var(--wt-hover);color:var(--wt-muted);font-size:11px;font-weight:600;line-height:18px;text-align:center}
+.wt-group-count.is-open{background:var(--wt-accent);color:#fff}
+.wt-group-head.is-open .wt-group-name{color:var(--wt-ink)}
 .wt-group-body{display:flex;flex-wrap:wrap;gap:5px;padding:0 10px 10px}
 .wt-chip{border:1px solid var(--wt-line);background:var(--wt-surface);border-radius:7px;padding:4px 8px;
 font-size:12px;color:var(--wt-ink);cursor:pointer;white-space:nowrap}
@@ -1284,7 +1301,7 @@ padding:7px 10px;cursor:pointer;max-width:190px}
 .wt-tpl span{display:block;color:var(--wt-muted);font-size:11px;margin-top:2px;line-height:1.45}
 .wt-help-foot{margin-top:10px;padding-top:8px;border-top:1px solid var(--wt-border)}
 .wt-help-tip{font-size:12px;color:var(--wt-muted);margin-right:4px}
-.wt-help-link{font-size:12px;color:var(--wt-accent);text-decoration:none}
+.wt-help-link{font-size:12px;color:#4d6bfe;text-decoration:underline;text-underline-offset:2px;font-weight:600}
 .wt-help-link:hover{text-decoration:underline}
 .wt-help{position:absolute;right:12px;top:48px;z-index:5;width:340px;background:var(--wt-surface);
 border:1px solid var(--wt-line);border-radius:12px;box-shadow:var(--wt-elev-soft);padding:13px 15px}
@@ -1470,6 +1487,53 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' },
         h('path', { d: 'M14.5 5.5 19 10l-4.5 4.5', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' }),
         h('path', { d: 'M19 10h-8.5a5 5 0 0 0 0 10H13', strokeWidth: 1.7, strokeLinecap: 'round' }),
+      )
+    }
+
+    /** 元素库分组图标：展开时随 is-open 变成主题色胶囊。 */
+    function GroupIcon(props) {
+      const size = 14
+      const kind = props && props.kind
+      const paths = {
+        text: 'M5 6h14M5 12h9M5 18h12',
+        inline: 'M7 18 12 6l5 12M9 15h6',
+        deco: 'M12 4l2.2 5.2L20 11l-5.8 1.8L12 18l-2.2-5.2L4 11l5.8-1.8z',
+        number: 'M9 4 7 20M17 4l-2 16M4 9h16M3 15h16',
+        structure: 'M4 5h7v6H4zM13 5h7v6h-7zM4 13h16v6H4z',
+        media: 'M4 5h16v14H4zM8 11l3 3 3-4 4 5',
+        snips: 'M6 4h12v16H6zM9 8h6M9 12h6M9 16h4',
+        custom: 'M12 4v16M4 12h16',
+        motion: 'M9 7l8 5-8 5z',
+      }
+      return h(
+        'span',
+        { className: props && props.open ? 'wt-group-icon is-open' : 'wt-group-icon' },
+        h(
+          'svg',
+          {
+            width: size,
+            height: size,
+            viewBox: '0 0 24 24',
+            fill: 'none',
+            stroke: 'currentColor',
+            strokeWidth: 1.7,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+            'aria-hidden': 'true',
+          },
+          h('path', { d: paths[kind] || paths.text }),
+        ),
+      )
+    }
+
+    /** 动效：播放三角。 */
+    function IconPlay(props) {
+      const size = (props && props.size) || 14
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' },
+        h('circle', { cx: 12, cy: 12, r: 8.6, strokeWidth: 1.7 }),
+        h('path', { d: 'M10.4 8.6 15.6 12l-5.2 3.4z', strokeWidth: 1.7, strokeLinejoin: 'round' }),
       )
     }
 
@@ -2691,10 +2755,9 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             { type: 'button', className: 'wt-btn wt-btn-primary', onClick: onCopy, disabled: !rendered.html },
             copied === 'copied' ? t('copied') : copied === 'copyFailed' ? t('copyFailed') : t('copy'),
           ),
-          h('button', { type: 'button', className: 'wt-btn', onClick: () => togglePop('motion') }, t('motion')),
           h('button', { type: 'button', className: 'wt-btn', onClick: () => togglePop('style') }, t('style')),
           h('button', { type: 'button', className: 'wt-btn', onClick: () => togglePop('menu') }, t('more')),
-          h('button', { type: 'button', className: 'wt-btn', onClick: () => togglePop('help'), title: t('help') }, '?'),
+          h('button', { type: 'button', className: 'wt-btn', onClick: () => togglePop('help'), title: t('help') }, t('helpLabel')),
           h('button', { type: 'button', className: 'wt-btn', onClick: () => closePanel(), title: t('closeHint') }, t('close')),
         ),
 
@@ -3239,7 +3302,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                       'button',
                       {
                         type: 'button',
-                        className: 'wt-group-head',
+                        className: open ? 'wt-group-head is-open' : 'wt-group-head',
                         onClick: () =>
                           setOpenGroups((prev) => {
                             const next = { ...prev, [group.title]: !open }
@@ -3251,10 +3314,11 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                             return next
                           }),
                       },
-                      h('span', { className: 'wt-caret' }, open ? '▾' : '▸'),
-                      h('span', null, group.title),
+                      h(GroupIcon, { kind: group.key, open }),
+                      h('span', { className: 'wt-group-name' }, group.title),
                       h('span', { className: 'wt-spacer' }),
-                      h('span', { style: { color: 'var(--wt-muted)', fontWeight: 400 } }, String(group.items.length)),
+                      h('span', { className: open ? 'wt-group-count is-open' : 'wt-group-count' }, String(group.items.length)),
+                      h('span', { className: 'wt-caret' }, open ? '▾' : '▸'),
                     ),
                     open
                       ? h(
@@ -3277,6 +3341,20 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                       : null,
                   )
                 }),
+                // 动效（动态 SVG）：入口放在元素库里，和装饰放在一起
+                h(
+                  'div',
+                  { className: 'wt-group' },
+                  h(
+                    'button',
+                    { type: 'button', className: 'wt-group-head wt-group-motion', onClick: () => setPop('motion') },
+                    h(IconPlay, { size: 14 }),
+                    h('span', null, t('motion')),
+                    h('span', { className: 'wt-spacer' }),
+                    h('span', { className: 'wt-group-count' }, String(motions.length)),
+                  ),
+                ),
+
                 // 自定义装饰：上传 SVG → 自动归一化 → 按模式插入
                 h(
                   'div',
@@ -3288,10 +3366,15 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                       className: 'wt-group-head',
                       onClick: () => setOpenGroups((prev) => ({ ...prev, [t('customDecos')]: !prev[t('customDecos')] })),
                     },
-                    h('span', { className: 'wt-caret' }, openGroups[t('customDecos')] ? '▾' : '▸'),
-                    h('span', null, t('customDecos')),
+                    h(GroupIcon, { kind: 'custom', open: openGroups[t('customDecos')] === true }),
+                    h('span', { className: 'wt-group-name' }, t('customDecos')),
                     h('span', { className: 'wt-spacer' }),
-                    h('span', { style: { color: 'var(--wt-muted)', fontWeight: 400 } }, String(customDecos.length)),
+                    h(
+                      'span',
+                      { className: openGroups[t('customDecos')] ? 'wt-group-count is-open' : 'wt-group-count' },
+                      String(customDecos.length),
+                    ),
+                    h('span', { className: 'wt-caret' }, openGroups[t('customDecos')] ? '▾' : '▸'),
                   ),
                   openGroups[t('customDecos')]
                     ? h(
