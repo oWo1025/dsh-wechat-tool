@@ -49,6 +49,14 @@ const loop = ctx.__norm(SAMPLE, 'auto+loop')
 ok('loop: 补 repeatCount', loop.includes('repeatCount="indefinite"'), '两处以上')
 ok('loop: 仍保留 begin="0s"', loop.includes('begin="0s"'))
 
+// 3.5) auto 必须覆盖源的循环设置（源文件常自带 indefinite）
+const LOOPY = SAMPLE.replace('values="0 20;0 0" dur="1s"', 'values="0 20;0 0" dur="1s" repeatCount="indefinite"')
+const autoOnce = ctx.__norm(LOOPY, 'auto')
+ok('auto 覆盖源的 repeatCount', !/repeatCount/.test(autoOnce), autoOnce.match(/repeatCount[^ >]*/)?.[0] || '已清除')
+const autoLoop = ctx.__norm(LOOPY, 'auto+loop')
+ok('loop 补回 repeatCount', /repeatCount="indefinite"/.test(autoLoop))
+ok('loop 不出现重复的属性', (autoLoop.match(/repeatCount=/g) || []).length === (autoLoop.match(/<animate/g) || []).length)
+
 // 4) static：剥掉全部动画
 const stat = ctx.__norm(SAMPLE, 'static')
 ok('static: 无 animate', !/animate/i.test(stat) && !/<set\b/.test(stat))
