@@ -3547,8 +3547,8 @@ function buildStylePrompt(profile, target) {
         const first = hits[0]
         found.push({
           id: rule.id,
-          label: rule.label,
-          hint: rule.hint,
+          label: pick(rule.label),
+          hint: pick(rule.hint),
           count: hits.length,
           index: first.index,
           length: first.text.length,
@@ -3972,7 +3972,7 @@ function buildStylePrompt(profile, target) {
 --wt-ink:var(--dsw-alias-label-primary,#1f2328);--wt-muted:var(--dsw-alias-label-secondary,#667085);
 --wt-faint:var(--dsw-alias-label-tertiary,#98a2b3);--wt-caption:var(--dsw-alias-label-caption,#98a2b3);
 --wt-surface:var(--dsw-alias-bg-layer-2,#fff);--wt-canvas:var(--dsw-alias-bg-module-platform,#f7f8fa);
---wt-accent:var(--dsw-alias-brand-primary-new-color,var(--dsw-alias-brand-primary,#4d6bfe));
+--wt-accent:var(--dsw-alias-brand-primary-new-colorprimary-new-color,var(--dsw-alias-brand-primary,#4d6bfe));
 --wt-primary:var(--dsw-alias-brand-primary-new-color,#4d6bfe);
 --wt-primary-hover:color-mix(in srgb,var(--wt-primary) 88%,#000);
 --wt-on-primary:var(--dsw-alias-label-primary-inverted,#fff);
@@ -3981,6 +3981,7 @@ function buildStylePrompt(profile, target) {
 --wt-elev-soft:var(--dsw-elevation-soft,0 8px 24px -12px rgba(0,0,0,.22));
 --wt-elev-prominent:var(--dsw-elevation-prominent,0 18px 48px -20px rgba(0,0,0,.35));
 font-family:var(--dsw-font-family,-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif);
+color-scheme:light dark;
 position:relative;display:flex;flex-direction:column;width:100%;height:100%;min-height:320px;
 background:var(--wt-canvas);color:var(--wt-ink);overflow:hidden}
 .wt-head{flex:none;display:flex;align-items:center;gap:8px;padding:9px 14px;border-bottom:1px solid var(--wt-line);background:var(--wt-surface);flex-wrap:wrap}
@@ -4034,8 +4035,8 @@ border-radius:10px;padding:22px 26px;min-height:120px}
 background:var(--wt-surface);font-size:12px;color:var(--wt-muted);overflow:hidden}
 .wt-badge{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;border-radius:999px}
 .wt-dot{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-state-success,#12b76a)}
-.wt-dot-warn{background:var(--dsw-alias-state-warning,#f79009)}
-.wt-dot-bad{background:var(--dsw-alias-state-error,#f04438)}
+.wt-dot-warn{background:var(--dsw-alias-state-warn-primary,#f79009)}
+.wt-dot-bad{background:var(--dsw-alias-state-error-primary,#f04438)}
 .wt-issues{display:flex;gap:10px;flex-wrap:nowrap;overflow:hidden}
 .wt-issue{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px}
 .wt-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
@@ -4102,7 +4103,7 @@ min-height:220px;color:var(--wt-faint);font-size:12.5px;text-align:center;paddin
 .wt-empty-title{font-size:13px;font-weight:600;color:var(--wt-muted)}
 .wt-empty-hint{max-width:260px;line-height:1.7;color:var(--wt-caption)}
 .wt-menu,.wt-help,.wt-ai-pop,.wt-style-pop,.wt-modal{box-shadow:var(--wt-elev-soft),inset 0 0 0 .5px var(--wt-border)}
-.wt-badge-bad{color:var(--dsw-alias-state-error,#f04438)}
+.wt-badge-bad{color:var(--dsw-alias-state-error-primary,#f04438)}
 .wt-badge-btn{border:0;background:transparent;padding:0;font:inherit;color:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
 .wt-badge-btn:hover{color:var(--wt-ink)}
 .wt-ai-pop{position:absolute;left:14px;bottom:34px;z-index:6;width:min(560px,calc(100% - 28px));background:var(--wt-surface);
@@ -4111,7 +4112,7 @@ border:1px solid var(--wt-line);border-radius:12px;box-shadow:var(--wt-elev-prom
 .wt-ai-note{font-size:11px;color:var(--wt-caption);margin-bottom:6px}
 .wt-ai-row{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:12px;line-height:1.5;border-top:1px solid var(--wt-border)}
 .wt-ai-row:first-of-type{border-top:0}
-.wt-ai-label{flex:none;color:var(--dsw-alias-state-warning,#f79009);font-weight:600}
+.wt-ai-label{flex:none;color:var(--dsw-alias-state-warn-primary,#f79009);font-weight:600}
 .wt-ai-sample{flex:none;color:var(--wt-ink);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wt-ai-hint{flex:1;min-width:0;color:var(--wt-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wt-ai-locate{flex:none;height:22px;padding:0 8px;border-radius:6px;border:1px solid var(--wt-line);background:transparent;
@@ -4179,7 +4180,7 @@ box-shadow:var(--wt-elev-prominent),inset 0 0 0 .5px var(--wt-border);padding:12
 .wt-color::-webkit-color-swatch{border:0;border-radius:5px}
 .wt-hex{flex:1;min-width:0;height:26px;font-size:12px}
 .wt-color-del{border:0;background:transparent;color:var(--wt-muted);cursor:pointer;font-size:13px;padding:2px 4px;border-radius:4px}
-.wt-color-del:hover{color:var(--dsw-alias-state-error,#f04438)}
+.wt-color-del:hover{color:var(--dsw-alias-state-error-primary,#f04438)}
 .wt-color-add{height:26px;border-radius:7px;border:1px dashed var(--wt-line);background:transparent;color:var(--wt-muted);
 cursor:pointer;font-size:14px;line-height:1}
 .wt-color-add:hover{border-color:var(--wt-accent);color:var(--wt-accent)}
@@ -4198,7 +4199,7 @@ border:1px solid var(--wt-line);border-radius:12px;box-shadow:var(--wt-elev-prom
 color:var(--wt-ink);font-size:11.5px;cursor:pointer}
 .wt-style-use:hover{border-color:var(--wt-accent);color:var(--wt-accent)}
 .wt-style-del{flex:none;border:0;background:transparent;color:var(--wt-muted);cursor:pointer;font-size:13px;line-height:1;padding:2px 4px;border-radius:4px}
-.wt-style-del:hover{color:var(--dsw-alias-state-error,#f04438)}
+.wt-style-del:hover{color:var(--dsw-alias-state-error-primary,#f04438)}
 .wt-style-empty{font-size:12px;color:var(--wt-muted);padding:8px 0}
 .wt-style-actions{display:flex;flex-direction:column;align-items:stretch;gap:2px;margin-bottom:8px}
 .wt-style-row{display:flex;align-items:center;gap:8px;width:100%;min-height:28px}
@@ -4206,7 +4207,7 @@ color:var(--wt-ink);font-size:11.5px;cursor:pointer}
 .wt-style-row .wt-input{flex:1;min-width:0}
 .wt-style-tip{font-size:11.5px;color:var(--wt-muted);line-height:1.5}
 .wt-style-rename{height:24px;font-size:12.5px;padding:0 6px;max-width:180px}
-.wt-modal-backdrop{position:fixed;inset:0;z-index:9997;background:rgba(15,17,20,.32);display:grid;place-items:center}
+.wt-modal-backdrop{position:fixed;inset:0;z-index:9997;background:var(--dsw-alias-bg-mask-1,rgba(15,17,20,.32));display:grid;place-items:center}
 .wt-modal{width:min(680px,86vw);max-height:78vh;display:flex;flex-direction:column;background:var(--wt-surface);
 border:1px solid var(--wt-line);border-radius:14px;box-shadow:var(--wt-elev-prominent)}
 .wt-modal-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--wt-border)}
@@ -4223,7 +4224,7 @@ background:var(--wt-surface);color:var(--wt-ink);font-size:12.5px;padding:0 10px
 .wt-input:focus-visible{border-color:var(--wt-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--wt-accent) 14%,transparent)}
 .wt-custom-deco{display:inline-flex;align-items:center;gap:2px}
 .wt-deco-del{border:0;background:transparent;color:var(--wt-muted);cursor:pointer;font-size:12px;line-height:1;padding:2px 3px;border-radius:4px}
-.wt-deco-del:hover{color:var(--dsw-alias-state-error,#f04438)}
+.wt-deco-del:hover{color:var(--dsw-alias-state-error-primary,#f04438)}
 .wt-copy-tip{font-size:12px;color:var(--wt-muted);border-left:2px solid var(--wt-accent);padding-left:8px;
 white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
 @media (max-width:1240px){
@@ -4263,6 +4264,54 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         h('path', { d: 'M14.5 5.5 19 10l-4.5 4.5', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' }),
         h('path', { d: 'M19 10h-8.5a5 5 0 0 0 0 10H13', strokeWidth: 1.7, strokeLinecap: 'round' }),
       )
+    }
+
+    /** 英文文案映射：只覆盖界面上反复出现的名词，没收录的退回中文。 */
+    const EN_TEXT = {
+      "文本": "Text",
+      "行内强调": "Inline",
+      "行内美化": "Inline style",
+      "序号标记": "Numbers",
+      "结构": "Structure",
+      "媒体": "Media",
+      "AI 高频词": "AI cliches",
+      "「不仅…更是」句式": "not only ... but also",
+      "三段式排比": "Rule of three",
+      "套话式总结": "Stock conclusion",
+      "时代背景套话": "Era-setting filler",
+      "「希望本文…」": "Hope this helps",
+      "英文 AI 词": "English AI words",
+      "破折号过多": "Too many dashes",
+      "感叹号过多": "Too many exclamation marks",
+      "加粗过多": "Too much bold",
+      "换成具体动作或数字": "use a concrete action or number",
+      "拆成两句，或直接说后半句": "split into two sentences",
+      "改成两点或四点，三连最像模型": "use two or four points",
+      "结尾换成一句具体判断": "end with one concrete judgement",
+      "从具体场景开头": "open with a concrete scene",
+      "删掉，读者自己会判断": "delete it",
+      "换成日常表达": "use plain wording",
+      "超过 6 处，换逗号": "over 6, use commas",
+      "连续感叹号很像营销号": "reads like a spam account",
+      "重点超过 8 处等于没有重点": "over 8 emphases means none",
+    }
+
+    /** 取显示文案：中文原样，英文查表，查不到退回中文。 */
+    function pick(text) {
+      const raw = String(text == null ? '' : text)
+      if (currentLang() === 'zh') return raw
+      return EN_TEXT[raw] || raw
+    }
+
+    /** 日历标题：中文「2026 年 12 月」，英文 2026-12。 */
+    function monthLabel(month) {
+      const m = month.month + 1
+      return currentLang() === 'zh' ? `${month.year} 年 ${m} 月` : `${month.year}-${String(m).padStart(2, '0')}`
+    }
+
+    /** 字数：中文「2418 字」，英文「2418 chars」。 */
+    function charCount(n) {
+      return currentLang() === 'zh' ? `${n} 字` : `${n} chars`
     }
 
     /** 元素库分组图标：展开时随 is-open 变成主题色胶囊。 */
@@ -5631,7 +5680,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                 'div',
                 { className: 'wt-cal-head' },
                 h('button', { type: 'button', className: 'wt-btn wt-btn-icon', onClick: () => shiftMonth(-1), title: t('prevMonth') }, '‹'),
-                h('span', { className: 'wt-cal-title' }, `${calMonth.year} 年 ${calMonth.month + 1} 月`),
+                h('span', { className: 'wt-cal-title' }, monthLabel(calMonth)),
                 h('button', { type: 'button', className: 'wt-btn wt-btn-icon', onClick: () => shiftMonth(1), title: t('nextMonth') }, '›'),
                 h('div', { className: 'wt-spacer' }),
                 h(
@@ -5768,7 +5817,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                           title: t('draftRenameHint'),
                         },
                         item.name,
-                        h('span', { className: 'wt-draft-meta' }, `${item.markdown.length} 字`),
+                        h('span', { className: 'wt-draft-meta' }, charCount(item.markdown.length)),
                       ),
                   h('input', {
                     type: 'date',
@@ -6039,7 +6088,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                           }),
                       },
                       h(GroupIcon, { kind: group.key, open }),
-                      h('span', { className: 'wt-group-name' }, group.title),
+                      h('span', { className: 'wt-group-name' }, pick(group.title)),
                       h('span', { className: 'wt-spacer' }),
                       h('span', { className: open ? 'wt-group-count is-open' : 'wt-group-count' }, String(group.items.length)),
                       h('span', { className: 'wt-caret' }, open ? '▾' : '▸'),
@@ -6497,7 +6546,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         ...btnBase,
         border: 0,
         background: props.danger
-          ? 'var(--dsw-alias-state-error,#f04438)'
+          ? 'var(--dsw-alias-state-error-primary,#f04438)'
           : 'var(--dsw-alias-brand-primary-new-color,#4d6bfe)',
         color: '#fff',
         fontWeight: 600,
@@ -6638,7 +6687,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                 React.createElement(
                   'span',
                   { style: { flex: 'none', color: 'var(--dsw-alias-label-caption,#98a2b3)', fontSize: 11 } },
-                  `${item.markdown.length} 字`,
+                  charCount(item.markdown.length),
                 ),
               ),
             ),
