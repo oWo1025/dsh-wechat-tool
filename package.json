@@ -26,7 +26,8 @@
     "./client": "./client.js",
     "./package.json": "./package.json",
     "./icon": "./icon.svg",
-    "./locale/*.json": "./locale/*.json"
+    "./locale/*.json": "./locale/*.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
   },
   "files": [
     "index.js",
@@ -38,13 +39,14 @@
     "icon.svg",
     "README.md",
     "LICENSE",
-    "docs",
     "CHANGELOG.md",
     "screenshots.json"
   ],
   "scripts": {
-    "build": "python dev/build.py",
-    "smoke": "node dev/smoke.cjs"
+    "build": "node dev/build.mjs",
+    "prepack": "node dev/build.mjs",
+    "smoke": "node dev/smoke.cjs",
+    "test": "node dev/smoke.cjs && node dev/test_palette.cjs && node dev/test_storage.cjs && node dev/test_turn_aggregate.cjs && node dev/test_motion.cjs"
   },
   "dsh": {
     "bundle": {
