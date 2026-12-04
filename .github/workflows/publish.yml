@@ -36,3 +36,12 @@ jobs:
 
       - name: 发布（含 provenance）
         run: npm publish --provenance --access public
+
+      # 打 tag 的同时，把 CHANGELOG 里对应版本的说明发成 GitHub Release
+      - name: 创建 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node dev/extract-release-notes.mjs "$GITHUB_REF_NAME" > release-notes.md || echo "Release $GITHUB_REF_NAME" > release-notes.md
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file release-notes.md || \
+            gh release edit "$GITHUB_REF_NAME" --notes-file release-notes.md
