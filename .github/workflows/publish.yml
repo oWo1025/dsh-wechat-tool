@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # 创建 GitHub Release 需要写权限（只给 read 会 403）
   id-token: write # Trusted Publishing 必需
 
 jobs:

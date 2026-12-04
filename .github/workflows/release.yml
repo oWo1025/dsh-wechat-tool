@@ -1,0 +1,43 @@
+name: release
+
+# 手动补发/重发某个 tag 的 GitHub Release（不动 npm）
+# 用法：Actions → release → Run workflow → 填 tag（如 v1.3.0）
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要生成 Release 的 tag（例如 v1.3.0）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: 生成更新说明并创建 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -e
+          node dev/extract-release-notes.mjs "$TAG" > notes.md
+          echo "----- notes -----"
+          head -20 notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file notes.md
+          fi
