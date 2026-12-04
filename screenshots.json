@@ -1,62 +1,12 @@
 {
-  "name": "公众号助手 · dsh-wechat-tool",
-  "version": "1.0.0",
   "screenshots": [
-    {
-      "file": "assets/screenshots/01-workbench.png",
-      "title": "工作台全貌",
-      "description": "左元素库 / 中 Markdown / 右 677px 预览，底栏显示体积与体检结果",
-      "width": 1920,
-      "height": 1032
-    },
-    {
-      "file": "assets/screenshots/02-elements.png",
-      "title": "元素库分组展开",
-      "description": "分组头为「图标 + 名称 + 胶囊数字」，展开时图标与数字变主题色",
-      "width": 1920,
-      "height": 1032
-    },
-    {
-      "file": "assets/screenshots/03-motion.png",
-      "title": "动效（动态 SVG）",
-      "description": "导入带 SMIL 的 SVG，三档模式 + 插入正文 / 复制动效代码",
-      "width": 1920,
-      "height": 1032
-    },
-    {
-      "file": "assets/screenshots/04-calendar.png",
-      "title": "排期日历",
-      "description": "把文稿拖到日期格子完成排期，同一天可放多篇",
-      "width": 1053,
-      "height": 774
-    },
-    {
-      "file": "assets/screenshots/05-palette.png",
-      "title": "自定义配色",
-      "description": "四色一组，支持系统取色或直接填 #rrggbb",
-      "width": 735,
-      "height": 630
-    },
-    {
-      "file": "assets/screenshots/06-style-fingerprint.png",
-      "title": "文风指纹",
-      "description": "导入 1–5 篇旧稿，统计句长、人称、惯用词，生成改写指令",
-      "width": 749,
-      "height": 351
-    },
-    {
-      "file": "assets/screenshots/07-ai-smell.png",
-      "title": "去 AI 味与体检",
-      "description": "10 条确定性规则命中后给出建议，可一键定位到原文",
-      "width": 606,
-      "height": 138
-    },
-    {
-      "file": "assets/screenshots/08-guide.png",
-      "title": "使用说明",
-      "description": "内置三分钟上手与常见问题，底部是交流群入口",
-      "width": 405,
-      "height": 441
-    }
+    "assets/screenshots/01-workbench.png",
+    "assets/screenshots/02-elements.png",
+    "assets/screenshots/03-motion.png",
+    "assets/screenshots/04-calendar.png",
+    "assets/screenshots/05-palette.png",
+    "assets/screenshots/06-style-fingerprint.png",
+    "assets/screenshots/07-ai-smell.png",
+    "assets/screenshots/08-guide.png"
   ]
 }

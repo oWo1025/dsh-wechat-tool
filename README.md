@@ -5,6 +5,11 @@
 > 纯浏览器端渲染，零运行时依赖。
 
 
+```bash
+npm i dsh-wechat-tool
+# 或在 DSH 里：插件 → 添加插件 → 输入 dsh-wechat-tool
+```
+
 <img src="docs/hero.svg" alt="侧边栏工作台：元素库 / 文稿 / 实时预览" width="100%">
 
 > 侧边栏里的公众号工作台：Markdown 进去，**全内联样式的富文本**出来，`Ctrl+V` 贴进微信公众号编辑器。
@@ -13,9 +18,11 @@
 > 如果你在找：**公众号排版工具**、**Markdown 转公众号**、**公众号一键排版**、**去 AI 味**、
 > **文风分析 / 模仿自己语气**——这个插件覆盖的就是这几件事。
 
+[![npm](https://img.shields.io/npm/v/dsh-wechat-tool?style=flat-square&color=4d6bfe)](https://www.npmjs.com/package/dsh-wechat-tool)
+[![downloads](https://img.shields.io/npm/dm/dsh-wechat-tool?style=flat-square&color=111)](https://www.npmjs.com/package/dsh-wechat-tool)
 [![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.x-111?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
-[![MIT](https://img.shields.io/badge/license-MIT-4d6bfe?style=flat-square)](LICENSE)
-[![version](https://img.shields.io/badge/version-0.19.0-111?style=flat-square)](CHANGELOG.md)
+[![MIT](https://img.shields.io/badge/license-MIT-111?style=flat-square)](LICENSE)
+[![market](https://img.shields.io/badge/插件市场-文档与渲染-4d6bfe?style=flat-square)](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)
 
 ---
 | 文风指纹 | 去 AI 味与体检 |
