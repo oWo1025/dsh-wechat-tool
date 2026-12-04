@@ -263,12 +263,17 @@
           // ::: chapter 01 | PART 01 | 标题文字
           // 与原文一致：巨号数字 + 右上小标签 + 负上边距贴上去的标题 + 胶囊下划线
           var chParts = decl.slice(7).split('|');
+          // 第 4 段可选：标题叠进数字的像素数（0–80，默认 20）
+          var chOverlap = parseInt((chParts[3] || '').trim(), 10);
+          if (!isFinite(chOverlap)) chOverlap = 20;
+          chOverlap = Math.max(0, Math.min(80, chOverlap));
           blocks.push({
             line: _ln,
             type: 'chapter',
             value: (chParts[0] || '01').trim(),
             label: (chParts[1] || '').trim(),
-            title: (chParts[2] || '').trim()
+            title: (chParts[2] || '').trim(),
+            overlap: chOverlap
           });
         } else if (decl.indexOf('num') === 0) {
           // ::: num 01            —— 巨型序号（92px 斜体，仿爆款排版）

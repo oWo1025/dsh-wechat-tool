@@ -45,3 +45,6 @@ jobs:
 
       - name: 动效归一化断言
         run: node dev/test_motion.cjs
+
+      - name: DOM 清洗器断言（jsdom）
+        run: node dev/test_dom.cjs

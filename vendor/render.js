@@ -298,13 +298,16 @@
       case 'chapter': {
         var chBase = (th.palette && th.palette[3]) || th.colors.line || '#dab196';
         var chAccent = (th.palette && th.palette[0]) || th.colors.main || '#c9643e';
-        var chWrap = 'margin:56px 0 30px;';
-        var chLine = 'margin:0 0 0 -3px;line-height:0.82;height:70px;white-space:nowrap;overflow:hidden;';
+        // 不再用固定高度裁切：之前 70px + overflow:hidden 会把数字底部切掉，
+        // 又能看到一截空白。现在数字完整显示，靠标题的负上边距压上去。
+        var chOverlap = typeof b.overlap === 'number' ? b.overlap : 20;
+        var chWrap = 'margin:48px 0 26px;';
+        var chLine = 'margin:0;line-height:0.86;white-space:nowrap;overflow:visible;';
         var chBig = 'font-size:92px;line-height:0.82;font-weight:900;font-style:italic;letter-spacing:-3px;' +
           'color:' + chBase + ';font-family:Helvetica,Arial,sans-serif;';
         var chLabel = 'font-size:11px;font-weight:800;letter-spacing:3px;color:' + chAccent +
           ';margin-left:14px;vertical-align:30px;';
-        var chTitleWrap = 'margin:-20px 0 0 10px;';
+        var chTitleWrap = 'margin:' + (-chOverlap) + 'px 0 0 10px;';
         var chTitle = 'margin:0;font-size:23px;font-weight:900;color:' + (th.colors.title || th.colors.main) +
           ';line-height:1.4;';
 
