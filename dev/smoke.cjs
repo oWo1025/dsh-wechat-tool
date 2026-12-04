@@ -280,5 +280,15 @@ const prompt2 = styleCtx.__prompt({ name: 't', stats: rich }, '正文')
 ok('style: prompt 带负向清单', prompt2.includes('一次都没出现'), '')
 ok('style: prompt 带确定性约束', prompt2.includes('确定程度'), '')
 
+{
+  // 双色渐变：:grad[@1>@3:x]: 必须出现两种不同颜色
+  const th2 = vendor.themes.get('sand')
+  th2.palette = ['#c9643e', '#111827', '#94a3b8', '#dab196', '#8a6a4f', '#3f3f46']
+  const out2 = vendor.render.render(':grad[@1>@3:双色]:\n', th2)
+  const grads = String(out2).match(/rgba\(\d+,\s*\d+,\s*\d+/g) || []
+  const distinct = new Set(grads.map((g) => g.replace(/\s/g, ''))).size
+  ok('双色渐变输出两种颜色', distinct >= 2, `不同颜色 ${distinct} 个`)
+}
+
 console.log(`\n${failures === 0 ? 'ALL PASS' : failures + ' FAILED'}`)
 process.exit(failures === 0 ? 0 : 1)

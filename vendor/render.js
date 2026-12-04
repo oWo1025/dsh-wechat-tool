@@ -155,8 +155,11 @@
             var gTo = ihex
             if (gSpec.indexOf('>') > -1) {
               var gParts = gSpec.split('>')
-              gFrom = colorSpec(gParts[0].trim(), th) || th.colors.main
-              gTo = colorSpec(gParts[1].trim(), th) || gFrom
+              // 解析器只剥掉了第一个 @，第二段可能还带着 @，这里统一去掉
+              var gA = gParts[0].trim().replace(/^@/, '')
+              var gB = gParts[1].trim().replace(/^@/, '')
+              gFrom = colorSpec(gA, th) || th.colors.main
+              gTo = colorSpec(gB, th) || gFrom
             }
             var gbg = 'linear-gradient(100deg,' + rgbaOf(gFrom, 0.55) + ',' + rgbaOf(gTo, 0.28) + ')';
             out += '<span style="background:' + gbg + ';padding:1px 4px;border-radius:3px;color:#3f3f46;">' +
