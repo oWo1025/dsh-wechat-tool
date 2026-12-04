@@ -13,7 +13,7 @@
 | A-03 | 实机截图 8 张 + `screenshots.json` | ✅ | — | 见 `assets/screenshots/` |
 | A-04 | 市场条目 YAML（`category: docs`） | ✅ | — | 已推到 fork 分支 |
 | A-05 | 仓库 About + `dsh-plugin` topic | ✅ | P0 | 你已完成 |
-| A-06 | 开市场 PR | 🔄 | P0 | [#20505](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/20505) 已提交，等 CI 与 review |
+| A-06 | 开市场 PR | ✅ | — | [#20505](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/20505) 已于 2026-12-04 合并（上游 c7dc134ba，round 3 merges）；条目已进 data/plugins/，README 已列出。维护者给 en/zh 各补了一句「HTTP 路由没有 DSH 访问检查」的披露 |
 | A-07 | `npm publish` | ✅ | — | **0.28.0 已发布**：19 个文件 / 757,542 B / `sha512-DM9TD/…`。2FA 是安全密钥（无 OTP），用「Bypass 2FA + Read and write (publish and stage)」的 Granular Token 发布成功；该 token 类型 2027-01 起不能再发布，之后改用 Trusted Publishing |
 | A-08 | 发布后在干净 profile 里装一遍验证 | ✅ | — | 已装 1.0.0（spec 精确 `1.0.0`，node_modules 版本 1.0.0）；待验：粘贴截图 → 预览可见 |
 | A-13 | 配 Trusted Publishing（打 tag 自动发 npm） | ✅ | — | 2026-12-02 16:36 首次自动发布成功：publish #1 20 秒跑完，npm 上 1.0.1 的 _npmUser = GitHub Actions <npm-oidc-no-reply@github.com>（OIDC 生效），Trusted Publisher 状态转为已验证。本地因 2FA 已无法 publish，一律走 CI |
