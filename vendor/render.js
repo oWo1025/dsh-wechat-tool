@@ -149,8 +149,16 @@
         case 'icss': {
           var ihex = colorSpec(t.color, th) || th.colors.main;
           if (t.kind === 'grad') {
-            // 仿爆款的暖色荧光笔：linear-gradient(100deg, 主色 35%, 主色 18%)
-            var gbg = 'linear-gradient(100deg,' + rgbaOf(ihex, 0.45) + ',' + rgbaOf(ihex, 0.18) + ')';
+            // 支持双色：:grad[@1>@3:文字]: 从 @1 渐变到 @3；只有一个颜色时退化为同色深浅
+            var gSpec = String(t.color || '')
+            var gFrom = ihex
+            var gTo = ihex
+            if (gSpec.indexOf('>') > -1) {
+              var gParts = gSpec.split('>')
+              gFrom = colorSpec(gParts[0].trim(), th) || th.colors.main
+              gTo = colorSpec(gParts[1].trim(), th) || gFrom
+            }
+            var gbg = 'linear-gradient(100deg,' + rgbaOf(gFrom, 0.55) + ',' + rgbaOf(gTo, 0.28) + ')';
             out += '<span style="background:' + gbg + ';padding:1px 4px;border-radius:3px;color:#3f3f46;">' +
               renderInline(t.c, th) + '</span>';
           } else {
@@ -326,8 +334,10 @@
       // 巨型序号：92px 斜体 + 负字距，右侧可挂一行小标签（仿爆款排版）
       case 'num': {
         var numColor = (th.palette && th.palette[3]) || th.colors.line || th.colors.sub;
-        var numStyle = 'display:block;margin:56px 0 30px;';
-        var lineStyle = 'margin:0 0 0 -3px;line-height:0.82;height:70px;white-space:nowrap;overflow:hidden;text-align:left;';
+        // 单独使用时不再裁切：之前固定 height:70px + overflow:hidden 是为了和标题重叠，
+        // 但那只有 ::: chapter 才需要；裸用 ::: num 会把数字底部切掉、还留一行空白。
+        var numStyle = 'display:block;margin:44px 0 6px;';
+        var lineStyle = 'margin:0 0 0 -3px;line-height:0.9;white-space:nowrap;overflow:visible;text-align:left;';
         var bigStyle = 'font-size:92px;line-height:0.82;font-weight:900;font-style:italic;letter-spacing:-3px;' +
           'color:' + numColor + ';font-family:Helvetica,Arial,sans-serif;';
         var labelStyle = 'margin-left:12px;font-size:11px;font-weight:800;letter-spacing:1.5px;' +

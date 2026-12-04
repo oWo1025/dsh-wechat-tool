@@ -122,6 +122,7 @@ window.__ModuleLoader__.load({
           { name: '彩色下划线', md: ':ul[@3:{{sel}}]:', inline: true },
           { name: '胶囊标签', md: ':tag[@4:{{sel}}]:', inline: true },
         { name: '渐变高亮', md: ':grad[@4:{{sel}}]:', inline: true },
+        { name: '双色渐变', md: ':grad[@1>@3:{{sel}}]:', inline: true },
           { name: '标签值对', ph: '标签', md: ':kv[@1:{{sel}}|值]:', inline: true },
           { name: '放大一号', md: ':big[{{sel}}]:', inline: true },
           { name: '缩小一号', md: ':small[{{sel}}]:', inline: true },
