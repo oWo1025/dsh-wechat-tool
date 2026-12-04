@@ -15,7 +15,7 @@ jobs:
   remind:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -34,7 +34,7 @@ jobs:
 
       - name: 超期则开 issue
         if: steps.age.outputs.days >= 6
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const days = '${{ steps.age.outputs.days }}'
