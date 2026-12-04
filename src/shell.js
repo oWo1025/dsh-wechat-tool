@@ -357,6 +357,8 @@ window.__ModuleLoader__.load({
         aiNote: '以下为确定性规则匹配结果，仅供参考，不必全部照改。',
         importFile: '导入',
         importHtmlHint: 'HTML 只保留了文字结构：内联样式无法写回 Markdown。想保留排版，请用浏览器打开该 HTML，点「复制到公众号」再粘贴。',
+        docxFailed: 'Word 解析失败：请确认是 .docx（不是 .doc）',
+        docxImported: (h, p) => `已导入 Word：${h} 个标题、${p} 个段落`,
         importHint: '支持 .md / .html / .txt，按扩展名自动识别',
         replaceDraft: '替换原文',
         appendText: '追加文本',
@@ -544,6 +546,8 @@ window.__ModuleLoader__.load({
         aiNote: 'Deterministic rule matches — for reference only, no need to fix every one.',
         importFile: 'Import',
         importHtmlHint: 'HTML import keeps text structure only — inline styles cannot be expressed in Markdown. To keep the styling, open the HTML in a browser and use its copy button.',
+        docxFailed: 'Could not read that Word file — make sure it is .docx (not .doc)',
+        docxImported: (h, p) => `Word imported: ${h} heading(s), ${p} paragraph(s)`,
         importHint: 'Supports .md / .html / .txt; format is detected by extension',
         replaceDraft: 'Replace',
         appendText: 'Append',
@@ -2588,6 +2592,40 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
 
       const readFile = (file) => {
         if (!file) return
+        // .docx 是二进制：走宿主解析，不走 readAsText
+        if (/\.docx$/i.test(file.name || '')) {
+          const binReader = new FileReader()
+          binReader.onload = async () => {
+            try {
+              const buffer = binReader.result
+              const bytes = new Uint8Array(buffer)
+              let binary = ''
+              for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i])
+              const res = await fetch(`${ROUTE}/import-docx`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'x-wt-client': 'wechat-typeset' },
+                body: JSON.stringify({ base64: btoa(binary) }),
+              })
+              if (!res.ok) {
+                flash(t('docxFailed'))
+                return
+              }
+              const payload = await res.json()
+              const value = (payload && payload.value) || {}
+              if (!value.markdown) {
+                flash(t('docxFailed'))
+                return
+              }
+              commit(value.markdown)
+              setOnboarded(true)
+              flash(t('docxImported', value.headings || 0, value.paragraphs || 0))
+            } catch {
+              flash(t('docxFailed'))
+            }
+          }
+          binReader.readAsArrayBuffer(file)
+          return
+        }
         const reader = new FileReader()
         reader.onload = () => {
           const text = String(reader.result || '')
@@ -3799,7 +3837,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
             h('input', {
               ref: fileInput,
               type: 'file',
-              accept: '.md,.markdown,.txt,.html,.htm,text/markdown,text/plain,text/html',
+              accept: '.md,.markdown,.txt,.html,.htm,.docx,text/markdown,text/plain,text/html',
               className: 'wt-sr',
               tabIndex: -1,
               'aria-hidden': true,

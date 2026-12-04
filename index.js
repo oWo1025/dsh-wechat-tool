@@ -12,6 +12,7 @@
 
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { parseDocx } from './docx.js'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -20,7 +21,7 @@ import { dirname, join } from 'node:path'
 export const name = 'dsh-wechat-tool'
 
 /** 与 package.json 对齐，只用于 /health 自证。 */
-const VERSION = '1.1.1'
+const VERSION = '1.2.0'
 
 const ROUTE_PATH = '/dsh-wechat-tool'
 const BODY_LIMIT = 4 * 1024 * 1024
@@ -318,6 +319,34 @@ export function apply(ctx, rawConfig) {
       res.end(req.method === 'HEAD' ? undefined : buf)
     } catch {
       sendJson(res, 404, { ok: false, error: 'not-found' })
+    }
+    return
+  }
+
+  // Word 导入：前端把 .docx 读成 base64 传上来，这里解压出 document.xml 再转 Markdown
+  if (pathname === `${ROUTE_PATH}/import-docx` && req.method === 'POST') {
+    try {
+      const text = await readBody(req, 12 * 1024 * 1024)
+      const payload = JSON.parse(text || '{}')
+      const base64 = typeof payload?.base64 === 'string' ? payload.base64 : ''
+      if (!base64) {
+        sendJson(res, 400, { ok: false, error: 'empty' })
+        return
+      }
+      const buf = Buffer.from(base64, 'base64')
+      if (buf.length === 0 || buf.length > 8 * 1024 * 1024) {
+        sendJson(res, 413, { ok: false, error: 'too-large', limit: 8 * 1024 * 1024 })
+        return
+      }
+      // docx 一定是 zip：头两字节必须是 PK
+      if (buf[0] !== 0x50 || buf[1] !== 0x4b) {
+        sendJson(res, 400, { ok: false, error: 'not-a-docx' })
+        return
+      }
+      const result = parseDocx(buf)
+      sendJson(res, 200, { ok: true, value: result })
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: 'parse-failed', detail: String(error?.message || error).slice(0, 160) })
     }
     return
   }
