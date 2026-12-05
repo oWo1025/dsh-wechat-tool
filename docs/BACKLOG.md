@@ -22,6 +22,7 @@
 | A-19 | CI 自动创建 GitHub Release | ✅ | — | 首次 403 是因为 `permissions` 只有 `contents: read`，已改 `contents: write`；另加手动 `release.yml`（workflow_dispatch 输入 tag，只补 Release 不动 npm）。v1.3.0 的 Release 已用该流程补齐并确认 |
 | A-14 | 说明：市场「检查更新」有 24 小时新鲜发布保护 | ✅ | — | dshmarket 的 DEFAULT_RELEASE_AGE_WINDOW_MS = 24h：新版本发布后 24 小时内**不提示更新**，防止刚发的恶意版本被自动拉取。profile 的 pnpm-workspace.yaml 里 minimumReleaseAgeExclude 可按版本豁免（当前含 dsh-wechat-tool@1.0.0）。所以发版后徽章约一天后才出现；要立刻升就用 包名@版本 显式安装 |
 | A-15 | 1.1.0 图片面板发布 | ✅ | — | 12-02 夜间由 CI 自动发布：1.1.0 的 _npmUser = GitHub Actions（OIDC）。含复制前拦截、图片面板（列表/替换/打开目录/删除）、README 说明 |
+| A-20 | 1.4.0 标题装饰（7 配方 + 单段覆盖 + 右侧装饰 + 可视化面板） | ✅ | — | 2026-12-05 由 CI 发布：21 个文件 / 902,642 B，_npmUser = GitHub Actions。新增 endor/heading.js + ::: hdeco 配置块 + :h[id]: 覆盖 + 工具栏「标题」面板；测试新增 42 项（heading）+ 77 组合（panel），CI 全量 8 个套件 |
 | A-11 | 弃用 npm 上的 `0.0.0-stage` 占位版本 | ⬜ | P3 | `npm deprecate dsh-wechat-tool@0.0.0-stage "placeholder; use latest"`（需重新 login） |
 | A-12 | 版本升到 `1.0.0`，让更新提示正常工作 | ✅ | — | 已发 1.0.0。实测：`^0.28.0` 这种**范围声明不会被更新探测器标记**（1.0.0 已发布也查不到）；现在 spec 是精确 `1.0.0`，与市场内其他插件一致，下次发 1.0.1 就会出现「更新」徽章 |
 | A-09 | 截图尺寸统一（04/05/07/08 是裁图） | ⬜ | P2 | 市场若要求统一 1440×900 则需重截 |
