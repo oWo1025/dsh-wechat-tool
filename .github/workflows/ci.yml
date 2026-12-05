@@ -52,3 +52,6 @@ jobs:
 
       - name: DOM 清洗器断言（jsdom）
         run: node dev/test_dom.cjs
+
+      - name: 标题装饰断言
+        run: node dev/test_heading.cjs
