@@ -58,3 +58,6 @@ jobs:
 
       - name: 标题装饰面板组合断言
         run: node dev/test_heading_panel.cjs
+
+      - name: 自定义 SVG 装饰断言
+        run: node dev/test_heading_svg.cjs

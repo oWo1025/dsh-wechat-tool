@@ -265,6 +265,20 @@ window.__ModuleLoader__.load({
         imageFailed: '图片存入失败',
         imgPanel: '图片',
         hdButton: '标题',
+        hdCustomPick: '选择自定义 SVG',
+        hdCustomEmpty: '（还没有上传过）',
+        hdCustomUpload: '上传新的 SVG',
+        hdCustomUploadBtn: '选择文件',
+        hdSvgAdded: '已加入装饰库并选中',
+        hdSvgBad: '这个 SVG 读不出来',
+        hdJsonTitle: '导入 / 导出配方（JSON）',
+        hdExport: '复制当前配置',
+        hdExported: '配置 JSON 已复制',
+        hdImportHint: '把别人给的 hdeco JSON 粘到这里 → 导入并应用到文稿',
+        hdImportBtn: '导入并应用',
+        hdImported: '已导入配置并写入文稿',
+        hdImportEmpty: '先粘贴一段 JSON',
+        hdImportBad: 'JSON 格式不对（需要有 levels 字段）',
         hdTitle: '标题装饰',
         hdLevels: '作用级别',
         hdPreset: '样式配方',
@@ -468,6 +482,20 @@ window.__ModuleLoader__.load({
         imageFailed: 'Failed to store the image',
         imgPanel: 'Images',
         hdButton: 'Headings',
+        hdCustomPick: 'Custom SVG',
+        hdCustomEmpty: '(none uploaded yet)',
+        hdCustomUpload: 'Upload a new SVG',
+        hdCustomUploadBtn: 'Choose file',
+        hdSvgAdded: 'Added to the library and selected',
+        hdSvgBad: 'Could not read that SVG',
+        hdJsonTitle: 'Import / export recipe (JSON)',
+        hdExport: 'Copy current config',
+        hdExported: 'Config JSON copied',
+        hdImportHint: 'Paste an hdeco JSON here → import into the draft',
+        hdImportBtn: 'Import and apply',
+        hdImported: 'Config imported into the draft',
+        hdImportEmpty: 'Paste some JSON first',
+        hdImportBad: 'Invalid JSON (needs a levels field)',
         hdTitle: 'Heading decoration',
         hdLevels: 'Applied to',
         hdPreset: 'Recipe',
@@ -1483,8 +1511,15 @@ box-shadow:var(--wt-elev-prominent),inset 0 0 0 .5px var(--wt-border);padding:12
 background:var(--wt-surface);color:var(--wt-ink);font-size:11.5px;cursor:pointer}
 .wt-chip.is-on{background:var(--wt-accent);border-color:var(--wt-accent);color:#fff}
 .wt-hd-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
-.wt-hd-card{height:34px;border-radius:8px;border:1px solid var(--wt-border);background:var(--wt-hover);
+.wt-hd-card{height:62px;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;
+padding:4px 6px;gap:2px;border-radius:8px;border:1px solid var(--wt-border);background:var(--wt-hover);
 color:var(--wt-ink);font-size:11.5px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wt-hd-thumb{display:block;height:34px;overflow:hidden;transform:scale(.42);transform-origin:left top;width:250%}
+.wt-hd-name{display:block;font-size:10.5px;color:var(--wt-caption);text-align:center;line-height:1.2}
+.wt-hd-json{margin-top:8px;font-size:11.5px;color:var(--wt-muted)}
+.wt-hd-json summary{cursor:pointer;user-select:none}
+.wt-hd-json-body{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.wt-hd-import{min-height:64px;font-size:11px;font-family:ui-monospace,Menlo,monospace}
 .wt-hd-card.is-on{border-color:var(--wt-accent);box-shadow:inset 0 0 0 1px var(--wt-accent);font-weight:600}
 .wt-hd-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin:8px 0}
 .wt-hd-field{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--wt-muted)}
@@ -2084,6 +2119,10 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [hdFront, setHdFront] = useState(false)
       const [hdDx, setHdDx] = useState(0)
       const [hdDy, setHdDy] = useState(0)
+      const [hdCustom, setHdCustom] = useState('')
+      const [hdCustomList, setHdCustomList] = useState([])
+      const [hdImport, setHdImport] = useState('')
+      const hdSvgInput = useRef(null)
       const motionInput = useRef(null)
       const [profileView, setProfileView] = useState(null)
       const [clipConflict, setClipConflict] = useState(null)
@@ -2817,6 +2856,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         { id: 'glow', label: '光晕' },
         { id: 'flower-css', label: '小花（纯 CSS）' },
         { id: 'flower', label: '小花（装饰库）' },
+        { id: 'custom', label: '自定义 SVG' },
       ]
       const hdRecipes = [
         { id: 'classic', name: '经典竖线' },
@@ -2847,6 +2887,13 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           if (hdShape === 'rect' || hdShape === 'circle' || hdShape === 'pill') {
             tail.shape = hdShape
             tail.height = hdShape === 'circle' ? hdWidth + 'px' : hdShape === 'pill' ? '10px' : '18px'
+          } else if (hdShape === 'custom') {
+            tail.shape = 'deco'
+            tail.deco = hdCustom
+            tail.width = hdWidth + 'px'
+            tail.height = hdWidth + 'px'
+            tail.color = '%MAIN%'
+            tail.color2 = '%MAIN_SOFT%'
           } else if (hdShape === 'flower') {
             tail.shape = 'deco'
             tail.deco = 'flower'
@@ -2870,6 +2917,20 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         hdLevels.forEach((lv) => { levels[lv] = 'cur' })
         return { levels, recipes: { cur: recipe } }
       }
+
+      // 每个配方的缩略图：用真渲染器画一行标题，再按比例缩放，所见即所得
+      const hdThumbs = (() => {
+        const out = {}
+        hdRecipes.forEach((r) => {
+          try {
+            const src = '::: hdeco\n' + JSON.stringify({ levels: { h2: r.id }, recipes: {} }) + '\n:::\n\n## 示例标题\n'
+            out[r.id] = vendor.render.render(src, themeObj, {})
+          } catch {
+            out[r.id] = ''
+          }
+        })
+        return out
+      })()
 
       const hdConfig = buildHdeco()
       const hdPreviewHtml = (() => {
@@ -2898,6 +2959,70 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         insertSnippet({ md: ' :h[' + hdPreset + ']:' })
         setPop('')
         flash(t('hdInlineApplied'))
+      }
+
+      /** 重新读一遍自定义装饰库 */
+      const loadCustomDecos = () => {
+        try {
+          const list = (vendor.decorations && vendor.decorations.custom && vendor.decorations.custom.list()) || []
+          setHdCustomList(list.map((x) => ({ id: x.id, name: x.name || x.id })))
+          if (!hdCustom && list.length) setHdCustom(list[0].id)
+        } catch {
+          setHdCustomList([])
+        }
+      }
+
+      /** 面板里直接上传一个 SVG 当右侧装饰 */
+      const uploadHdSvg = (file) => {
+        if (!file) return
+        const reader = new FileReader()
+        reader.onload = () => {
+          try {
+            const prepared = vendor.decorations.custom.prepare(String(reader.result || ''), [], { maxH: 160, maxW: 200 })
+            if (!prepared || !prepared.svg) {
+              flash(t('hdSvgBad'))
+              return
+            }
+            const name = String(file.name || '自定义装饰').replace(/\.svg$/i, '').slice(0, 20)
+            const id = vendor.decorations.custom.add(name, prepared.svg, { maxH: 160, maxW: 200 })
+            setHdCustom(id)
+            setHdShape('custom')
+            loadCustomDecos()
+            flash(t('hdSvgAdded'))
+          } catch {
+            flash(t('hdSvgBad'))
+          }
+        }
+        reader.readAsText(file, 'utf-8')
+      }
+
+      const exportHdJson = async () => {
+        try {
+          await navigator.clipboard.writeText(JSON.stringify(hdConfig, null, 2))
+          flash(t('hdExported'))
+        } catch {
+          flash(t('copyFailed'))
+        }
+      }
+
+      const importHdJson = () => {
+        const raw = String(hdImport || '').trim()
+        if (!raw) {
+          flash(t('hdImportEmpty'))
+          return
+        }
+        try {
+          const cfg = JSON.parse(raw)
+          if (!cfg || typeof cfg !== 'object' || !cfg.levels) throw new Error('bad')
+          const block = '::: hdeco\n' + JSON.stringify(cfg, null, 2) + '\n:::\n'
+          const re = /^::: hdeco[\s\S]*?^:::[ \t]*$/m
+          commit(re.test(markdown) ? markdown.replace(re, block.replace(/\n$/, '')) : block + '\n' + markdown)
+          setHdImport('')
+          setPop('')
+          flash(t('hdImported'))
+        } catch {
+          flash(t('hdImportBad'))
+        }
       }
 
       const removeStyle = (id) => {
@@ -3783,7 +3908,11 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                       className: hdPreset === r.id ? 'wt-hd-card is-on' : 'wt-hd-card',
                       onClick: () => setHdPreset(r.id),
                     },
-                    r.name,
+                    h(
+                      'span',
+                      { className: 'wt-hd-thumb', dangerouslySetInnerHTML: { __html: sanitizeHtml(hdThumbs[r.id] || '') } },
+                    ),
+                    h('span', { className: 'wt-hd-name' }, r.name),
                   ),
                 ),
               ),
@@ -3800,6 +3929,41 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                     hdShapes.map((s) => h('option', { key: s.id, value: s.id }, s.label)),
                   ),
                 ),
+                hdShape === 'custom'
+                  ? h(
+                      'label',
+                      { className: 'wt-hd-field' },
+                      h('span', null, t('hdCustomPick')),
+                      h(
+                        'select',
+                        { className: 'wt-input', value: hdCustom, onChange: (e) => setHdCustom(e.target.value) },
+                        hdCustomList.length
+                          ? hdCustomList.map((c) => h('option', { key: c.id, value: c.id }, c.name))
+                          : h('option', { value: '' }, t('hdCustomEmpty')),
+                      ),
+                    )
+                  : null,
+                hdShape === 'custom'
+                  ? h(
+                      'label',
+                      { className: 'wt-hd-field' },
+                      h('span', null, t('hdCustomUpload')),
+                      h(
+                        'button',
+                        { type: 'button', className: 'wt-btn', onClick: () => hdSvgInput.current?.click() },
+                        t('hdCustomUploadBtn'),
+                      ),
+                      h('input', {
+                        ref: hdSvgInput,
+                        type: 'file',
+                        accept: '.svg,image/svg+xml',
+                        className: 'wt-sr',
+                        tabIndex: -1,
+                        'aria-hidden': true,
+                        onChange: (e) => uploadHdSvg(e.target.files?.[0]),
+                      }),
+                    )
+                  : null,
                 h(
                   'label',
                   { className: 'wt-hd-field' },
@@ -3848,6 +4012,27 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
               ),
               h('div', { className: 'wt-hd-row' }, t('hdPreview')),
               h('div', { className: 'wt-hd-preview', dangerouslySetInnerHTML: { __html: sanitizeHtml(hdPreviewHtml) } }),
+              h(
+                'details',
+                { className: 'wt-hd-json' },
+                h('summary', null, t('hdJsonTitle')),
+                h(
+                  'div',
+                  { className: 'wt-hd-json-body' },
+                  h(
+                    'button',
+                    { type: 'button', className: 'wt-btn', onClick: exportHdJson },
+                    t('hdExport'),
+                  ),
+                  h('textarea', {
+                    className: 'wt-input wt-hd-import',
+                    placeholder: t('hdImportHint'),
+                    value: hdImport,
+                    onChange: (e) => setHdImport(e.target.value),
+                  }),
+                  h('button', { type: 'button', className: 'wt-btn', onClick: importHdJson }, t('hdImportBtn')),
+                ),
+              ),
               h(
                 'div',
                 { className: 'wt-hd-actions' },
@@ -4325,7 +4510,11 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                 {
                   type: 'button',
                   className: 'wt-btn',
-                  onClick: () => setPop(pop === 'heading' ? '' : 'heading'),
+                  onClick: () => {
+                    const next = pop === 'heading' ? '' : 'heading'
+                    if (next) loadCustomDecos()
+                    setPop(next)
+                  },
                   title: t('hdTitle'),
                 },
                 t('hdButton'),
