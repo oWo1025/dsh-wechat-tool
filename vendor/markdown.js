@@ -20,6 +20,8 @@
   var COLOR_MARKS = { color: 1, bg: 1, ul: 1, tag: 1, grad: 1 };
   var SIZE_MARKS = { big: 1, small: 1, sup: 1, sub: 1 };
   var PLAIN_MARKS = { kv: 1 };
+  // 标题装饰：:h[配方id]: 可写在任意标题行内，覆盖该段的全局配方
+  var HD_MARKS = { h: 1 };
 
   /* ---------- 行内标记的「括号配对」提取 ----------
    * 旧实现是 /:name\[([^\]]*)\]:/，内容里的 [^\]]* 撞到第一个 ] 就停，
@@ -33,7 +35,7 @@
    * 返回 { name, body, len }（len 含结尾的 ']:'），不是完整标记则返回 null 回落成普通文本。
    */
   function isMarkName(nm) {
-    return nm === 'no' || nm === 'deco' || !!(COLOR_MARKS[nm] || SIZE_MARKS[nm] || PLAIN_MARKS[nm]);
+    return nm === 'no' || nm === 'deco' || !!HD_MARKS[nm] || !!(COLOR_MARKS[nm] || SIZE_MARKS[nm] || PLAIN_MARKS[nm]);
   }
 
   // 在 s[start] === '[' 处找它配对的 ']'；找不到返回 -1
@@ -125,6 +127,12 @@
             }
             // txt 为空说明是 :no[]: / :no[cicle:]: 这类退化写法，回落成普通文本更好排查
             if (okBadge && txt) { flush(); out.push({ t: 'badge', style: sty, v: txt, color: col }); i += mk.len; continue; }
+          }
+
+          // ②b 标题装饰覆盖 :h[配方id]: —— 只作标记，不产出文字
+          if (HD_MARKS[nm]) {
+            var hid = mk.body.trim();
+            if (hid) { flush(); out.push({ t: 'hdecoI', id: hid }); i += mk.len; continue; }
           }
 
           // ③ 行内美化 / 字号位置（内容再递归解析，所以能互相嵌套）
@@ -221,6 +229,30 @@
     return /^\|?[\s:-]*-[\s:|-]*\|?$/.test(line.trim()) && line.indexOf('-') > -1;
   }
 
+  /* ::: hdeco 配置块：优先整段 JSON；退化成 h2: 配方id 的逐行写法。 */
+  function parseHdeco(body) {
+    var txt = body.join('\n').trim();
+    if (!txt) return {};
+    if (txt.charAt(0) === '{') {
+      try {
+        var o = JSON.parse(txt);
+        return (o && typeof o === 'object') ? o : {};
+      } catch (e) { /* 落到逐行写法 */ }
+    }
+    var out = { levels: {}, recipes: {} };
+    txt.split('\n').forEach(function (line) {
+      var p = line.indexOf(':');
+      if (p < 1) return;
+      var k = line.slice(0, p).trim();
+      var v = line.slice(p + 1).trim();
+      if (/^h[1-6]$/.test(k)) out.levels[k] = v;
+      else if (k === 'recipes') {
+        try { out.recipes = JSON.parse(v); } catch (e) { /* 忽略非法配方 */ }
+      } else out[k] = v;
+    });
+    return out;
+  }
+
   /* ---------- 块级解析 ---------- */
 
   function parse(src) {
@@ -255,6 +287,9 @@
           });
         } else if (decl.indexOf('divider') === 0) {
           blocks.push({ line: _ln, type: 'divider', style: decl.split(/\s+/)[1] || 'line' });
+        } else if (decl === 'hdeco') {
+          var hdCfg = parseHdeco(body);
+          blocks.push({ line: _ln, type: 'hdeco', cfg: hdCfg });
         } else if (decl.indexOf('motion') === 0) {
           // ::: motion <id>  —— 动态 SVG（由客户端按 id 查表，渲染成 section 包裹的内联 svg）
           var moId = decl.slice(6).trim().split(/\s+/)[0];

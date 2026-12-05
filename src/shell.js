@@ -132,6 +132,18 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        group: '标题装饰',
+        items: [
+        { name: '经典竖线', md: '\n::: hdeco\nh2: classic\n:::\n\n## 章节标题\n' },
+        { name: '简洁下划线', md: '\n::: hdeco\nh2: underline\n:::\n\n## 章节标题\n' },
+        { name: '淡底色块', md: '\n::: hdeco\nh2: badge\n:::\n\n## 章节标题\n' },
+        { name: '白卡 + 渐变方块', md: '\n::: hdeco\nh2: card-bar-tail\n:::\n\n## 章节标题\n' },
+        { name: '白卡 + 渐变圆点', md: '\n::: hdeco\nh2: card-circle\n:::\n\n## 章节标题\n' },
+        { name: '白卡 + 胶囊色条', md: '\n::: hdeco\nh2: card-pill\n:::\n\n## 章节标题\n' },
+        { name: '白卡 + 小花', md: '\n::: hdeco\nh2: card-flower\n:::\n\n## 章节标题\n' },
+        ],
+      },
+      {
         group: '序号标记',
         items: [
           { name: '带序号的标题', ph: '01', md: '\n## :no[circle:{{sel}}]: 章节标题\n' },
@@ -1672,6 +1684,17 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         ],
       },
       {
+        title: '标题装饰',
+        items: [
+          { n: '七个配方', s: '::: hdeco\nh2: card-bar-tail\n:::', d: 'classic 经典竖线 / underline 下划线 / badge 淡底色块 / card-bar-tail 白卡+渐变方块 / card-circle 白卡+圆点 / card-pill 白卡+胶囊 / card-flower 白卡+小花。写在文稿任意位置，整篇生效。' },
+          { n: '只换某一级', s: 'h2: badge\nh3: underline', d: '配置块里可以分别给 h2 / h3 / h4 设不同配方；没写的级别保持经典样式。' },
+          { n: '单段覆盖', s: '## 这一节换个样式 :h[badge]:', d: ':h[配方id]: 只作用于当前这行标题，标记本身不显示。' },
+          { n: '右侧装饰', s: 'tail: rect / circle / pill / css / deco', d: 'rect·circle·pill 是 CSS 渐变块，可调宽高、起止颜色、前后层级与偏移；css 有菱形/圆环/条纹/点阵/光晕/小花 6 个预设；deco 复用内置装饰。' },
+          { n: '颜色令牌', s: '%MAIN%  %MAIN_SOFT%  %MARK_BG%  %LINE%  %CARD_BG%', d: '配方里写令牌，渲染时换成当前主题的写死色值——换主题时标题跟着变，不用改配方。' },
+          { n: '自定义配方', s: '::: hdeco\n{ "h2": "my", "recipes": { "my": { … } } }\n:::', d: '配置块支持整段 JSON。字段与内置配方一致：layout / lead / surface / bar / tail / text。' },
+        ],
+      },
+      {
         title: '章节头与巨型序号',
         items: [
           { n: '巨型序号', s: '::: num 01\n:::', d: '92px 斜体数字，单独使用。完整显示、不裁切。' },
@@ -1805,6 +1828,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         deco: 'M12 4l2.2 5.2L20 11l-5.8 1.8L12 18l-2.2-5.2L4 11l5.8-1.8z',
         number: 'M9 4 7 20M17 4l-2 16M4 9h16M3 15h16',
         structure: 'M4 5h7v6H4zM13 5h7v6h-7zM4 13h16v6H4z',
+        heading: 'M4 7h16M4 12h11M4 17h16',
         media: 'M4 5h16v14H4zM8 11l3 3 3-4 4 5',
         snips: 'M6 4h12v16H6zM9 8h6M9 12h6M9 16h4',
         custom: 'M12 4v16M4 12h16',

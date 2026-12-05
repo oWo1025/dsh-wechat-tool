@@ -60,6 +60,9 @@
     return s;
   }
 
+  // 当前文档的标题装饰配置（由 renderDetailed 从 ::: hdeco 块汇总），同步渲染期间有效
+  var curHdeco = null;
+
   // 当前正在渲染的块的字号，供序号算 vertical-align（由 renderBlock 在每个分支前设置）
   var curFs = 15;
 
@@ -145,6 +148,9 @@
           if (dfn) out += '<span style="' + th.decoInline + '">' + dfn(th.colors.main, th.colors.line) + '</span>';
           break;
         }
+        // 标题装饰覆盖标记 :h[id]: 在 renderBlock 里消费，不产出可见文字
+        case 'hdecoI': break;
+
         // 行内美化：彩色文字 / 底纹 / 下划线 / 标签 / 渐变高亮
         case 'icss': {
           var ihex = colorSpec(t.color, th) || th.colors.main;
@@ -249,6 +255,7 @@
     opts = opts || {};
     var out = '';
     for (var i = 0; i < blocks.length; i++) {
+      if (blocks[i].type === 'hdeco') continue;   // 配置块不产出预览节点
       var last = (i === blocks.length - 1);
       autoSeq = 0;   // 每块重置：同一段 / 同一条列表里 @auto 从第 1 色开始
       var h = renderBlock(blocks[i], th, { inBox: opts.inBox, last: last });
@@ -281,7 +288,16 @@
         if (lv === 1) lv = 2;
         var st = th['h' + lv] || th.h4;
         curFs = fsOf(st);
-        return '<h' + lv + ' style="' + st + '">' + renderInline(b.inline, th) + '</h' + lv + '>';
+        var inner = renderInline(b.inline, th);
+        // 单段覆盖：:h[配方id]: 只作用于当前标题
+        var override = null;
+        for (var hi = 0; hi < b.inline.length; hi++) {
+          if (b.inline[hi].t === 'hdecoI') { override = b.inline[hi].id; break; }
+        }
+        if (typeof WeHeading !== 'undefined' && WeHeading && WeHeading.decorate) {
+          return WeHeading.decorate(inner, th, lv, curHdeco, override);
+        }
+        return '<h' + lv + ' style="' + st + '">' + inner + '</h' + lv + '>';
       }
 
       case 'p':
@@ -463,6 +479,13 @@
   function renderDetailed(src, theme, opts) {
     theme = sanitizeTheme(theme);
     var blocks = WeMarkdown.parse(src);
+    curHdeco = null;
+    for (var bi = 0; bi < blocks.length; bi++) {
+      if (blocks[bi].type === 'hdeco' && typeof WeHeading !== 'undefined' && WeHeading) {
+        curHdeco = WeHeading.merge(blocks[bi].cfg);
+        break;
+      }
+    }
     var inner = renderBlocks(blocks, theme, { tag: !(opts && opts.tag === false) });
     return {
       html: '<section style="' + theme.page + '">' + inner + '</section>',

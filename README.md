@@ -115,6 +115,33 @@ dsh plugin --profile desktop add "$PWD"
 
 > 插件**不会**自动上传图片到微信——那需要你的 AppSecret，属于敏感凭据。替换器只是把手动流程变快。
 
+
+## 标题装饰
+
+七套标题配方，写在文稿里一行配置即可全篇生效：
+
+```markdown
+::: hdeco
+h2: card-bar-tail
+h3: underline
+:::
+```
+
+| 配方 | 结构 |
+|---|---|
+| `classic` | 经典竖线（默认，零改动） |
+| `underline` | 标题 + 下划线 |
+| `badge` | 淡底色块 + 圆角 |
+| `card-bar-tail` | 白卡 + 左竖线 + 右侧渐变方块 |
+| `card-circle` | 白卡 + 左竖线 + 右侧渐变圆点 |
+| `card-pill` | 白卡 + 左竖线 + 右侧胶囊色条 |
+| `card-flower` | 白卡 + 左竖线 + 右侧小花 |
+
+- 只换某一段：`## 这一节换个样式 :h[badge]:`（标记本身不显示）
+- 右侧装饰可选 `rect` / `circle` / `pill` / `css`（菱形、圆环、条纹、点阵、光晕、纯 CSS 小花）/ `deco`（复用内置装饰）
+- 颜色写令牌 `%MAIN%` `%MAIN_SOFT%` `%MARK_BG%` `%LINE%` `%CARD_BG%`，换主题自动跟着变
+- 配置块也接受整段 JSON（`::: hdeco { … } :::`），可自定义配方
+
 ## 三分钟上手
 
 1. 侧边栏点「**公众号助手**」，打开整页工作台

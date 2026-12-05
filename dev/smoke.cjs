@@ -33,8 +33,9 @@ globalThis.WeRender = window.WeRender;
 globalThis.WeChecker = window.WeChecker;
 globalThis.WeDecorations = window.WeDecorations;
 globalThis.WeTemplates = window.WeTemplates;
+globalThis.WeHeading = window.WeHeading;
 `
-  const code = ['themes.js', 'markdown.js', 'decorations.js', 'render.js', 'checker.js', 'templates.js']
+  const code = ['themes.js', 'heading.js', 'markdown.js', 'decorations.js', 'render.js', 'checker.js', 'templates.js']
     .map((name) => fs.readFileSync(path.join(ROOT, 'vendor', name), 'utf8'))
     .join('\n')
   vm.runInContext(code + tail, context, { filename: 'vendor-bundle.js' })
@@ -45,6 +46,7 @@ globalThis.WeTemplates = window.WeTemplates;
     checker: context.WeChecker,
     decorations: context.WeDecorations,
     templates: context.WeTemplates,
+    heading: context.WeHeading,
   }
 }
 
@@ -288,6 +290,19 @@ ok('style: prompt 带确定性约束', prompt2.includes('确定程度'), '')
   const grads = String(out2).match(/rgba\(\d+,\s*\d+,\s*\d+/g) || []
   const distinct = new Set(grads.map((g) => g.replace(/\s/g, ''))).size
   ok('双色渐变输出两种颜色', distinct >= 2, `不同颜色 ${distinct} 个`)
+}
+
+{
+  // 标题装饰：内置 7 个配方；无配置时保持经典样式；card-bar-tail 输出 flex 卡片
+  const names = Object.keys(vendor.heading.recipes)
+  ok('标题装饰：七个配方都在', names.length >= 7, names.join(','))
+  const plain = vendor.render.render('## 普通标题\n', theme, {})
+  ok('标题装饰：无配置零回归', /<h2[^>]*>普通标题<\/h2>/.test(plain), '')
+  const card = vendor.render.render('::: hdeco\nh2: card-bar-tail\n:::\n\n## 白卡\n', theme, {})
+  ok('标题装饰：白卡配方出 flex', card.includes('display:flex'), '')
+  ok('标题装饰：右侧渐变块', card.includes('linear-gradient(90deg'), '')
+  const over = vendor.render.render('::: hdeco\nh2: classic\n:::\n\n## 标题 :h[badge]:\n', theme, {})
+  ok('标题装饰：单段覆盖生效', over.includes('background-color:'), '')
 }
 
 console.log(`\n${failures === 0 ? 'ALL PASS' : failures + ' FAILED'}`)

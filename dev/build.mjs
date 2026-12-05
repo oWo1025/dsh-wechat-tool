@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const VENDOR = ['themes.js', 'markdown.js', 'decorations.js', 'render.js', 'checker.js', 'templates.js']
+const VENDOR = ['themes.js', 'markdown.js', 'heading.js',
+    'decorations.js', 'render.js', 'checker.js', 'templates.js']
 
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8')
 
