@@ -5044,6 +5044,8 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           { n: '七个配方', s: '::: hdeco\nh2: card-bar-tail\n:::', d: 'classic 经典竖线 / underline 下划线 / badge 淡底色块 / card-bar-tail 白卡+渐变方块 / card-circle 白卡+圆点 / card-pill 白卡+胶囊 / card-flower 白卡+小花。写在文稿任意位置，整篇生效。' },
           { n: '只换某一级', s: 'h2: badge\nh3: underline', d: '配置块里可以分别给 h2 / h3 / h4 设不同配方；没写的级别保持经典样式。' },
           { n: '单段覆盖', s: '## 这一节换个样式 :h[badge]:', d: ':h[配方id]: 只作用于当前这行标题，标记本身不显示。' },
+          { n: '自定义 SVG 装饰', s: '面板 → 右侧装饰 → 自定义 SVG', d: '可选装饰库里已有的，或当场上传（自动去脚本、套尺寸、入库）。尺寸跟「装饰宽度」联动，颜色走 %MAIN% / %MAIN_SOFT%。' },
+          { n: '分享样式', s: '面板 → 导入 / 导出配方', d: '「复制当前配置」得到 JSON，别人粘进去点「导入并应用」就写进文稿；导入会校验 levels 字段。' },
           { n: '右侧装饰', s: 'tail: rect / circle / pill / css / deco', d: 'rect·circle·pill 是 CSS 渐变块，可调宽高、起止颜色、前后层级与偏移；css 有菱形/圆环/条纹/点阵/光晕/小花 6 个预设；deco 复用内置装饰。' },
           { n: '颜色令牌', s: '%MAIN%  %MAIN_SOFT%  %MARK_BG%  %LINE%  %CARD_BG%', d: '配方里写令牌，渲染时换成当前主题的写死色值——换主题时标题跟着变，不用改配方。' },
           { n: '自定义配方', s: '::: hdeco\n{ "h2": "my", "recipes": { "my": { … } } }\n:::', d: '配置块支持整段 JSON。字段与内置配方一致：layout / lead / surface / bar / tail / text。' },
