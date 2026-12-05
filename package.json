@@ -47,7 +47,7 @@
     "build": "node dev/build.mjs",
     "prepack": "node dev/build.mjs",
     "smoke": "node dev/smoke.cjs",
-    "test": "node dev/smoke.cjs && node dev/test_dom.cjs && node dev/test_heading.cjs && node dev/test_palette.cjs && node dev/test_storage.cjs && node dev/test_turn_aggregate.cjs && node dev/test_motion.cjs",
+    "test": "node dev/smoke.cjs && node dev/test_dom.cjs && node dev/test_heading.cjs && node dev/test_heading_panel.cjs && node dev/test_palette.cjs && node dev/test_storage.cjs && node dev/test_turn_aggregate.cjs && node dev/test_motion.cjs",
     "prepublishOnly": "node dev/build.mjs"
   },
   "dsh": {

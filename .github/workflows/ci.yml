@@ -55,3 +55,6 @@ jobs:
 
       - name: 标题装饰断言
         run: node dev/test_heading.cjs
+
+      - name: 标题装饰面板组合断言
+        run: node dev/test_heading_panel.cjs
