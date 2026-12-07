@@ -64,3 +64,20 @@ node dev\release-check.mjs   # 只有发版才需要
 node dev\release-check.mjs   # 版本一致 / CHANGELOG 小节 / 工作区干净 / 版本未发布
 git tag vX.Y.Z && git push origin main --tags
 ```
+
+## 面板（React UI）也能截图自检
+
+dev/make_panel_harness.py 会生成一个自检页：用 React 18 UMD 把真正的 Workbench 挂起来
+（宿主桩提供 slots / locale / layout / fetch），可以直接点按钮、截图。
+
+`powershell
+python dev\make_panel_harness.py       # 输出 E:\dsh\_probe\panel-harness\index.html
+`
+
+注意两点：
+
+- 页面里的所有脚本必须**内联**：这个浏览通道不加载 file:// 的子资源（<script src> 会被忽略）。
+- 宿主桩的 slots.inject(name, cb) 必须真的调用 cb，否则插件永远不注册（会显示「没有注册 main 槽位」）。
+
+截图里目前能覆盖：工具栏、元素库、标题面板（缩略图 / 选择器 / 滑杆 / 实时预览）、
+底部状态栏（字数 / 体积 / 体检 / AI 腔）。

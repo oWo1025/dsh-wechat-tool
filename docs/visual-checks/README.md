@@ -41,3 +41,11 @@
 | 2026-12-07 | 胶囊 72×72 渲染成大圆球 | pill 不给高度时默认 10px |
 | 2026-12-07 | 右侧装饰被卡片 overflow:hidden 裁成半圆 | 卡片改 overflow:visible |
 | 2026-12-07 | 装饰贴顶不居中 | 加 lign-self:center |
+
+## 面板截图（React 真挂载）
+
+| 文件 | 说明 |
+|---|---|
+| panel-thumbs-before.png | 面板 + 标题面板：缩略图 4 列、只露出左上角一小块 |
+| panel-thumbs-after.png | 修好之后：2 列、整幅缩放、能看出卡片结构 |
+| panel-heading-panel.png | 标题面板完整形态（级别 / 配方 / 装饰 / 滑杆 / 预览） |
