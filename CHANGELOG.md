@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.2 — 补上「构建产物级」集成测试与核验清单
+
+1.5.1 修了 vendor 漏绑 `WeHeading` 的 bug，这一版补的是**防它再发生**：
+
+- 新增 `dev/test_bundle.cjs`：把 `client.js` 里的 `const vendor = (function(){…})()` 整块切出来
+  在 Node 里执行，验证 7 个模块是否都暴露、`shell.js` 引用的每个 `vendor.xxx` 是否存在、
+  并用 bundle 自己的 render 渲染一次标题装饰（走客户端同一条路径）。
+- 做过负向验证：删掉 `WeHeading` 绑定后该测试立即报 `heading` 缺失（2 项失败）。
+- 新增 `docs/VERIFY.md`：新增 vendor 模块 / 改 UI / 改解析渲染 各自要跑什么、人工看什么。
+- CI 与 `npm test` 加入 `test_bundle`（共 10 个套件）。
+
 ## 1.5.1 — 修标题装饰在客户端不生效
 
 - **根因**：客户端把 vendor 模块包进一个沙箱 IIFE，逐个显式绑定 `WeThemes` / `WeMarkdown` /

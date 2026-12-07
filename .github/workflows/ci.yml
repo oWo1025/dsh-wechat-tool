@@ -61,3 +61,6 @@ jobs:
 
       - name: 自定义 SVG 装饰断言
         run: node dev/test_heading_svg.cjs
+
+      - name: 构建产物集成断言（vendor 沙箱）
+        run: node dev/test_bundle.cjs
