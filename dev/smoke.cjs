@@ -306,4 +306,17 @@ ok('style: prompt 带确定性约束', prompt2.includes('确定程度'), '')
 }
 
 console.log(`\n${failures === 0 ? 'ALL PASS' : failures + ' FAILED'}`)
+{
+  // 客户端把 vendor 包进沙箱后逐个显式绑定；漏一个就会出现「Node 测试是好的、
+  // 真实插件里完全没生效」。1.4.0 的 WeHeading 就是这么漏的。
+  const CLIENT = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+  const MODULES = { WeThemes: 'themes', WeMarkdown: 'markdown', WeHeading: 'heading', WeDecorations: 'decorations', WeRender: 'render', WeChecker: 'checker', WeTemplates: 'templates' }
+  const missing = []
+  for (const name of Object.keys(MODULES)) {
+    if (!CLIENT.includes('const ' + name + ' = window.' + name)) missing.push(name + '(bind)')
+    if (!CLIENT.includes(MODULES[name] + ': ' + name)) missing.push(name + '(expose)')
+  }
+  ok('client: vendor 绑定齐全', missing.length === 0, missing.join(','))
+}
+
 process.exit(failures === 0 ? 0 : 1)
