@@ -39,11 +39,14 @@ STUB = r"""
   const realFetch = window.fetch
   window.fetch = function (url, init) {
     const u = String(url || '')
+    // 返回体要和宿主 index.js 完全一致，否则面板会显示 undefined（踩过一次）
     const body = u.indexOf('/state') > -1
       ? { ok: true, value: { value: null } }
-      : u.indexOf('/images') > -1
-        ? { ok: true, value: { items: [], totalBytes: 0 } }
-        : { ok: true }
+      : u.indexOf('/images/open') > -1
+        ? { ok: true, value: { dir: 'C:/Users/demo/.dsh/wechat-typeset/images' } }
+        : u.indexOf('/images') > -1
+          ? { ok: true, value: { dir: 'C:/Users/demo/.dsh/wechat-typeset/images', total: 0, items: [] } }
+          : { ok: true }
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve('') })
   }
 

@@ -658,24 +658,26 @@ window.__ModuleLoader__.load({
       return typeof navigator !== 'undefined' && /^zh/i.test(navigator.language || '') ? 'zh' : 'en'
     }
 
-    function fallbackT(key, params) {
+    // 文案值可以是函数（带插值）。必须支持多参数：
+    // 只接一个 params 时，t('imgPanelHint', n, size) 的第二个值会被丢掉，界面就显示 undefined。
+    function fallbackT(key, ...args) {
       const dict = DICT[currentLang()]
       const value = dict[key] ?? DICT.en[key] ?? key
-      return typeof value === 'function' ? value(params) : value
+      return typeof value === 'function' ? value(...args) : value
     }
 
     function translator(props) {
       const fromHost = props && typeof props.t === 'function' ? props.t : null
-      return (key, params) => {
+      return (key, ...args) => {
         if (fromHost) {
           try {
-            const v = fromHost(key, params)
+            const v = fromHost(key, ...args)
             if (v && v !== key) return v
           } catch {
             /* 退回本地字典 */
           }
         }
-        return fallbackT(key, params)
+        return fallbackT(key, ...args)
       }
     }
 
@@ -1441,8 +1443,8 @@ border:1px solid var(--wt-line);border-radius:12px;box-shadow:var(--wt-elev-soft
 .wt-help h4{margin:0 0 7px;font-size:13px;font-weight:650}
 .wt-help ol{margin:0;padding-left:17px;font-size:12.5px;line-height:1.7}
 .wt-help li{margin-bottom:5px}
-.wt-menu{position:absolute;right:12px;top:48px;z-index:6;background:var(--wt-surface);border:1px solid var(--wt-line);
-border-radius:10px;box-shadow:var(--wt-elev-soft);padding:6px;min-width:150px}
+.wt-menu{position:absolute;right:12px;top:48px;z-index:40;background:var(--wt-surface,#fff);border:1px solid var(--wt-line-strong,rgba(16,24,40,.14));
+border-radius:10px;box-shadow:var(--wt-elev-strong,0 10px 24px rgba(16,24,40,.14));padding:6px;min-width:160px}
 .wt-menu button{display:block;width:100%;text-align:left;border:0;background:transparent;border-radius:7px;
 padding:7px 10px;font-size:12.5px;color:var(--wt-ink);cursor:pointer}
 .wt-menu button:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04))}
@@ -1504,7 +1506,7 @@ border-top:1px solid var(--wt-border);padding-top:8px}
 .wt-cal-foot .wt-cal-draft{width:auto;max-width:130px;background:var(--wt-hover);color:var(--wt-ink)}
 .wt-cal-empty{font-size:11.5px;color:var(--wt-caption)}
 .wt-draft-date{flex:none;width:118px;height:26px;font-size:11.5px;padding:0 4px}
-.wt-hd-pop{position:absolute;right:12px;top:48px;z-index:9;width:min(520px,calc(100% - 24px));
+.wt-hd-pop{position:absolute;right:12px;top:48px;z-index:40;width:min(520px,calc(100% - 24px));
 max-height:74vh;overflow:auto;background:var(--wt-surface);border:1px solid var(--wt-line);border-radius:12px;
 box-shadow:var(--wt-elev-prominent),inset 0 0 0 .5px var(--wt-border);padding:12px 14px}
 .wt-hd-row{margin:8px 0 4px;font-size:12px;font-weight:600;color:var(--wt-muted)}
@@ -1516,8 +1518,28 @@ background:var(--wt-surface);color:var(--wt-ink);font-size:11.5px;cursor:pointer
 .wt-hd-card{height:76px;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;
 padding:6px 8px;gap:3px;border-radius:8px;border:1px solid var(--wt-border);background:var(--wt-hover);
 color:var(--wt-ink);font-size:11.5px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wt-hd-thumb{display:block;height:44px;overflow:hidden;pointer-events:none}
-.wt-hd-thumb > section{transform:scale(.45);transform-origin:left top;width:222%}
+.wt-hd-thumb{display:flex;align-items:center;height:44px;pointer-events:none;overflow:hidden}
+.wt-ht{display:flex;align-items:center;gap:6px;width:100%;height:34px;padding:0 2px;box-sizing:border-box}
+.wt-ht-bar{flex:0 0 3px;align-self:stretch;background:var(--wt-accent);border-radius:2px}
+.wt-ht-body{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0;justify-content:center}
+.wt-ht-line{display:block;height:6px;border-radius:3px;background:var(--wt-line-strong, #cfd4dc)}
+.wt-ht-line.is-title{width:64%;background:var(--wt-ink);opacity:.72;height:7px}
+.wt-ht-line.is-sub{width:88%;opacity:.45}
+.wt-ht-rule{display:block;height:2px;width:72%;background:var(--wt-accent);border-radius:2px;margin-top:1px}
+.wt-ht.is-card{background:var(--wt-surface);border:1px solid var(--wt-border);border-radius:6px;padding:5px 7px;
+box-shadow:0 1px 3px rgba(16,24,40,.08)}
+.wt-ht.is-badge{background:var(--wt-accent-soft, rgba(0,0,0,.05));border-radius:5px;padding:5px 8px}
+.wt-ht.is-badge .wt-ht-bar{display:none}
+.wt-ht.is-badge .wt-ht-line.is-title{opacity:.85;height:6px}
+.wt-ht-tail{flex:0 0 auto;align-self:center;border-radius:3px}
+.wt-ht-tail.is-rect{width:14px;height:20px;background:linear-gradient(135deg,var(--wt-accent),transparent)}
+.wt-ht-tail.is-circle{width:16px;height:16px;border-radius:50%;background:radial-gradient(circle at 35% 35%,var(--wt-accent),transparent 75%)}
+.wt-ht-tail.is-pill{width:22px;height:7px;border-radius:999px;background:linear-gradient(90deg,var(--wt-accent),transparent)}
+.wt-ht-tail.is-flower{width:16px;height:16px;border-radius:50%;background:
+radial-gradient(circle at 50% 18%,var(--wt-accent) 0 26%,transparent 27%),
+radial-gradient(circle at 82% 50%,var(--wt-accent) 0 26%,transparent 27%),
+radial-gradient(circle at 50% 82%,var(--wt-accent) 0 26%,transparent 27%),
+radial-gradient(circle at 18% 50%,var(--wt-accent) 0 26%,transparent 27%)}
 .wt-hd-name{display:block;font-size:10.5px;color:var(--wt-caption);text-align:center;line-height:1.2}
 .wt-hd-json{margin-top:8px;font-size:11.5px;color:var(--wt-muted)}
 .wt-hd-json summary{cursor:pointer;user-select:none}
@@ -1546,7 +1568,7 @@ max-height:150px;overflow:hidden}
 .wt-guide-syntax code{flex:1;font-size:11.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-all;color:var(--wt-ink)}
 .wt-btn-mini{height:20px;padding:0 8px;font-size:11px}
 .wt-guide-desc{margin:0;font-size:12px;line-height:1.7;color:var(--wt-muted)}
-.wt-img-pop{position:absolute;right:12px;top:48px;z-index:9;width:min(560px,calc(100% - 24px));
+.wt-img-pop{position:absolute;right:12px;top:48px;z-index:40;width:min(560px,calc(100% - 24px));
 max-height:70vh;overflow:auto;background:var(--wt-surface);border:1px solid var(--wt-line);border-radius:12px;
 box-shadow:var(--wt-elev-prominent),inset 0 0 0 .5px var(--wt-border);padding:12px 14px}
 .wt-img-sec{margin:10px 0 6px;font-size:12px;font-weight:600;color:var(--wt-muted)}
@@ -1837,6 +1859,10 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
 
     /** 面板内的整页功能说明 */
     function GuidePage(props) {
+      // 这是模块级组件，拿不到 Workbench 里的局部 t / flash，只能从 props 取
+      // （1.3.0 里直接写 t(...) 导致点开「完整功能说明」整个工作台崩溃）
+      const t = props.t || ((key) => key)
+      const flash = props.flash || (() => {})
       const [filter, setFilter] = React.useState('')
       const kw = filter.trim()
       return h(
@@ -2923,19 +2949,33 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         return { levels, recipes: { cur: recipe } }
       }
 
-      // 每个配方的缩略图：用真渲染器画一行标题，再按比例缩放，所见即所得
-      const hdThumbs = (() => {
-        const out = {}
-        hdRecipes.forEach((r) => {
-          try {
-            const src = '::: hdeco\n' + JSON.stringify({ levels: { h2: r.id }, recipes: {} }) + '\n:::\n\n## 示例标题\n'
-            out[r.id] = vendor.render.render(src, themeObj, {})
-          } catch {
-            out[r.id] = ''
-          }
-        })
-        return out
-      })()
+      /** 配方缩略图：用 CSS 画「结构示意」，小尺寸下比缩放真渲染清楚得多 */
+      function HdThumb(props) {
+        const id = String(props.id || '')
+        const isCard = id.indexOf('card-') === 0
+        const tail = id === 'card-bar-tail' ? 'rect' : id === 'card-circle' ? 'circle' : id === 'card-pill' ? 'pill' : id === 'card-flower' ? 'flower' : ''
+        const isBadge = id === 'badge'
+        const isUnderline = id === 'underline'
+        return h(
+          'span',
+          { className: 'wt-ht' + (isCard ? ' is-card' : '') + (isBadge ? ' is-badge' : '') },
+          isCard
+            ? h('span', { className: 'wt-ht-bar' })
+            : isUnderline
+              ? null
+              : h('span', { className: 'wt-ht-bar' }),
+          h(
+            'span',
+            { className: 'wt-ht-body' },
+            h('span', { className: 'wt-ht-line is-title' }),
+            h('span', { className: 'wt-ht-line is-sub' }),
+            isUnderline ? h('span', { className: 'wt-ht-rule' }) : null,
+          ),
+          tail
+            ? h('span', { className: 'wt-ht-tail is-' + tail })
+            : null,
+        )
+      }
 
       const hdConfig = buildHdeco()
       const hdPreviewHtml = (() => {
@@ -3441,7 +3481,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         'div',
         { className: 'wt-root' },
         h('style', null, CSS),
-        guideOpen ? h(GuidePage, { onClose: () => setGuideOpen(false) }) : null,
+        guideOpen ? h(GuidePage, { onClose: () => setGuideOpen(false), t, flash }) : null,
 
         h(
           'div',
@@ -3913,10 +3953,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                       className: hdPreset === r.id ? 'wt-hd-card is-on' : 'wt-hd-card',
                       onClick: () => setHdPreset(r.id),
                     },
-                    h(
-                      'span',
-                      { className: 'wt-hd-thumb', dangerouslySetInnerHTML: { __html: sanitizeHtml(hdThumbs[r.id] || '') } },
-                    ),
+                    h('span', { className: 'wt-hd-thumb' }, h(HdThumb, { id: r.id })),
                     h('span', { className: 'wt-hd-name' }, r.name),
                   ),
                 ),
@@ -4060,7 +4097,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                 h('button', { type: 'button', className: 'wt-btn', onClick: () => { loadImages(); } }, t('refresh')),
                 h('button', { type: 'button', className: 'wt-btn', onClick: () => setPop('') }, t('close')),
               ),
-              h('div', { className: 'wt-palette-hint' }, t('imgPanelHint', imgList.length, vendor.checker.formatBytes(imgTotal))),
+              h('div', { className: 'wt-palette-hint' }, t('imgPanelHint', imgList.length, vendor.checker.formatBytes(Number(imgTotal) || 0))),
               (() => {
                 const locals = Array.from(
                   new Set(markdown.match(/\/dsh-wechat-tool\/img\/[a-f0-9]{16,64}\.(?:png|jpg|gif|webp)/g) || []),
