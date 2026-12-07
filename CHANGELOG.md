@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.1 — 修标题装饰在客户端不生效
+
+- **根因**：客户端把 vendor 模块包进一个沙箱 IIFE，逐个显式绑定 `WeThemes` / `WeMarkdown` /
+  `WeRender`… 但 1.4.0 新增的 `WeHeading` **没有绑定**。于是浏览器里 `typeof WeHeading`
+  恒为 undefined，`render.js` 的标题分支永远走 fallback——预览、缩略图、面板导出全是经典样式，
+  只有 Node 测试（手动加了全局别名）是通的，属于测试掩盖的集成缺陷。
+- 现在补上 `const WeHeading = window.WeHeading` 与 `vendor.heading` 暴露。
+- 同时修一个相关问题：面板构建配方时依赖 `vendor.heading.recipes`，缺绑定时会静默回落到
+  `classic`，所以「右侧装饰」怎么调都没反应。
+
 ## 1.5.0 — 标题面板：缩略图、自定义 SVG、JSON 导入导出
 
 - **配方缩略图**：7 个配方卡不再是纯文字，而是用真渲染器画出来的小样（缩放 42%），

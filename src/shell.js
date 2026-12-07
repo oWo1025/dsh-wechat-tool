@@ -38,6 +38,7 @@ window.__ModuleLoader__.load({
       const WeRender = window.WeRender
       const WeChecker = window.WeChecker
       const WeTemplates = window.WeTemplates
+      const WeHeading = window.WeHeading
       return {
         markdown: WeMarkdown,
         render: WeRender,
@@ -45,6 +46,7 @@ window.__ModuleLoader__.load({
         checker: WeChecker,
         decorations: WeDecorations,
         templates: WeTemplates,
+        heading: WeHeading,
       }
     })()
 
