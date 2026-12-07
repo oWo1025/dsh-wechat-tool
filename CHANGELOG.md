@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.3 — 截图自检发现的三处视觉问题
+
+用本地自检页（vendor bundle + 11 个样例）截图核验，发现单元测试看不见的问题：
+
+- **胶囊色条渲染成大圆球**：pill 形状不给高度时会取 height = width（72×72 + 999px 圆角）。
+  现在 pill 缺省高度为 10px。
+- **右侧装饰被裁成半圆**：卡片 surface 带了 overflow:hidden，装饰比卡片剩余空间宽就被裁切。
+  改为 overflow:visible。
+- **装饰贴顶不居中**：ertical-align:middle 在 flex 容器里无效，改为 lign-self:center。
+- 新增 docs/visual-checks/（自检说明 + 三张前后对比截图）与 dev/make_harness.py（生成自检页）。
+
+
 ## 1.5.2 — 补上「构建产物级」集成测试与核验清单
 
 1.5.1 修了 vendor 漏绑 `WeHeading` 的 bug，这一版补的是**防它再发生**：

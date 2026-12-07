@@ -1,6 +1,6 @@
 {
   "name": "dsh-wechat-tool",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "公众号排版工作台：Markdown 转公众号内联样式，44 元素 / 18 SVG / 5 模板 / 排期 / 文风指纹 / 体积体检",
   "type": "module",
   "main": "index.js",
@@ -80,6 +80,7 @@
     "access": "public"
   },
   "devDependencies": {
-    "jsdom": "^31.0.1"
+    "jsdom": "^31.0.1",
+    "playwright-core": "^1.65.2"
   }
 }

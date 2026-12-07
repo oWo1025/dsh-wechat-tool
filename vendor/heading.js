@@ -239,12 +239,14 @@
     if (!tail || tail.show === false) return '';
     var shape = tail.shape || 'rect';
     var w = tail.width || '60px';
-    var h = tail.height || w;
+    // pill 不写高度时用 10px：等于宽度会变成一个巨大的圆球（参考项目也是这个坑）
+    var h = tail.height || (shape === 'pill' ? '10px' : w);
     var margin = tail.margin ? 'margin:' + tail.margin + ';' : '';
     var layer = tail.front === true ? 'z-index:2;' : '';
     var dx = tail.dx || '', dy = tail.dy || '';
     var offset = (dx || dy) ? 'position:relative;' + (dx ? 'left:' + dx + ';' : '') + (dy ? 'top:' + dy + ';' : '') : '';
-    var base = 'display:inline-block;vertical-align:middle;flex:0 0 auto;width:' + w +
+    // align-self:center 让装饰与卡片垂直居中；只写 vertical-align 在 flex 里不起作用
+    var base = 'display:inline-block;vertical-align:middle;align-self:center;flex:0 0 auto;width:' + w + 
       ';height:' + h + ';' + margin + layer + offset + 'box-sizing:border-box;';
 
     if (shape === 'css') {
@@ -385,7 +387,8 @@
         (surface.bg ? 'background-color:' + token(surface.bg, th) + ';' : '') +
         (surface.shadow ? 'box-shadow:' + token(surface.shadow, th) + ';' : '') +
         (surface.radius ? 'border-radius:' + surface.radius + ';' : '') +
-        'overflow:hidden;' + (surface.padding ? 'padding:' + surface.padding + ';' : '') +
+        // 不要 overflow:hidden：右侧装饰通常比卡片剩余空间宽，裁掉会变成半个圆
+        'overflow:visible;' + (surface.padding ? 'padding:' + surface.padding + ';' : '') +
         'z-index:1;' + (surface.margin ? 'margin:' + surface.margin + ';' : '') + 'box-sizing:border-box;">';
 
       out += '<' + tag + ' style="' + escAttr(ts +
