@@ -49,3 +49,12 @@
 | panel-thumbs-before.png | 面板 + 标题面板：缩略图 4 列、只露出左上角一小块 |
 | panel-thumbs-after.png | 修好之后：2 列、整幅缩放、能看出卡片结构 |
 | panel-heading-panel.png | 标题面板完整形态（级别 / 配方 / 装饰 / 滑杆 / 预览） |
+
+## 版本号显示（1.7.1）
+
+| 文件 | 说明 |
+|---|---|
+| panel-guide-v1.7.1.png | 功能说明页顶部：所有语法都能直接复制去用 · v1.7.1 |
+
+版本号由 dev/build.mjs 从 package.json 注入（const CLIENT_BUILD），不再手写。
+「使用说明」浮层底部与「完整功能说明」标题旁都会显示。

@@ -1448,6 +1448,7 @@ padding:7px 10px;cursor:pointer;max-width:190px}
 .wt-tpl span{display:block;color:var(--wt-muted);font-size:11px;margin-top:2px;line-height:1.45}
 .wt-help-foot{margin-top:10px;padding-top:8px;border-top:1px solid var(--wt-border)}
 .wt-help-tip{font-size:12px;color:var(--wt-muted);margin-right:4px}
+.wt-help-ver{margin-top:6px;font-size:11px;color:var(--wt-caption);letter-spacing:.3px}
 .wt-help-link{font-size:12px;color:#4d6bfe;text-decoration:underline;text-underline-offset:2px;font-weight:600}
 .wt-help-link:hover{text-decoration:underline}
 .wt-help{position:absolute;right:12px;top:48px;z-index:5;width:min(340px, calc(100% - 24px));background:var(--wt-surface);
@@ -1810,9 +1811,13 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         title: '标题装饰',
         items: [
           { n: '七个配方', s: '::: hdeco\nh2: card-bar-tail\n:::', d: 'classic 经典竖线 / underline 下划线 / badge 淡底色块 / card-bar-tail 白卡+渐变方块 / card-circle 白卡+圆点 / card-pill 白卡+胶囊 / card-flower 白卡+小花。写在文稿任意位置，整篇生效。' },
+          { n: '按级别应用', s: '作用级别里点 h2 / h3 / h4', d: '可多选。预览按选中的级别渲染——只选 h3 就画 h3，所见即所得；应用后若文稿里没有该级别标题，会提示原因。' },
+          { n: '只改一个标题', s: '面板底部 → 选标题 → 只应用到这个标题', d: '为该标题单独生成配方并追加 :h[id]: 覆盖，其余标题不动。5 个小标题可以各用一套样式。' },
+          { n: '和「只改这一行」的区别', s: '只改这一行 / 只应用到这个标题', d: '「只改这一行」插在光标处，只用基础配方、不带宽度等调整；「只应用到这个标题」会带上你调好的全部参数。' },
           { n: '只换某一级', s: 'h2: badge\nh3: underline', d: '配置块里可以分别给 h2 / h3 / h4 设不同配方；没写的级别保持经典样式。' },
           { n: '单段覆盖', s: '## 这一节换个样式 :h[badge]:', d: ':h[配方id]: 只作用于当前这行标题，标记本身不显示。' },
           { n: '自定义 SVG 装饰', s: '面板 → 右侧装饰 → 自定义 SVG', d: '可选装饰库里已有的，或当场上传（自动去脚本、套尺寸、入库）。尺寸跟「装饰宽度」联动，颜色走 %MAIN% / %MAIN_SOFT%。' },
+          { n: '缩略图', s: '面板 → 样式配方', d: '每个配方卡里是结构示意图（竖线 + 标题线 + 右侧装饰），换主题色会跟着变。' },
           { n: '分享样式', s: '面板 → 导入 / 导出配方', d: '「复制当前配置」得到 JSON，别人粘进去点「导入并应用」就写进文稿；导入会校验 levels 字段。' },
           { n: '右侧装饰', s: 'tail: rect / circle / pill / css / deco', d: 'rect·circle·pill 是 CSS 渐变块，可调宽高、起止颜色、前后层级与偏移；css 有菱形/圆环/条纹/点阵/光晕/小花 6 个预设；deco 复用内置装饰。' },
           { n: '颜色令牌', s: '%MAIN%  %MAIN_SOFT%  %MARK_BG%  %LINE%  %CARD_BG%', d: '配方里写令牌，渲染时换成当前主题的写死色值——换主题时标题跟着变，不用改配方。' },
@@ -1887,7 +1892,11 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
           'div',
           { className: 'wt-guide-head' },
           h('b', null, currentLang() === 'zh' ? '功能说明' : 'Feature guide'),
-          h('span', { className: 'wt-guide-sub' }, currentLang() === 'zh' ? '所有语法都能直接复制去用' : 'Copy any syntax into the editor'),
+          h(
+            'span',
+            { className: 'wt-guide-sub' },
+            (currentLang() === 'zh' ? '所有语法都能直接复制去用' : 'Copy any syntax directly') + ' · v' + CLIENT_BUILD,
+          ),
           h('div', { className: 'wt-spacer' }),
           h('input', {
             className: 'wt-input wt-guide-search',
@@ -4420,6 +4429,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                   { href: COMMUNITY_URL, target: '_blank', rel: 'noopener noreferrer', className: 'wt-help-link' },
                   t('communityLink'),
                 ),
+                h('div', { className: 'wt-help-ver' }, 'v' + CLIENT_BUILD),
               ),
             )
           : null,

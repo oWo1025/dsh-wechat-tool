@@ -32,6 +32,10 @@ const chunks = VENDOR.map((name) => `;\n${read(join('vendor', name))}`)
 const vendorBytes = VENDOR.reduce((sum, name) => sum + read(join('vendor', name)).length, 0)
 shell = shell.replace(VENDOR_MARKER, chunks.join('\n'))
 
+// 2.5 版本号：以 package.json 为准，避免手写常量和实际版本对不上
+const pkgJson = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
+shell = shell.replace(/const CLIENT_BUILD = '[^']*'/, `const CLIENT_BUILD = '${pkgJson.version}'`)
+
 // 3. 基本校验
 if (/^\s*import\s/m.test(shell)) throw new Error('client 里不能有 import')
 if (!shell.includes("id: 'dsh-wechat-tool'")) throw new Error('模块 id 与包名不一致')
