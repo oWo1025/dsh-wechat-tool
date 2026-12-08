@@ -293,6 +293,12 @@ window.__ModuleLoader__.load({
         hdApply: '应用到文稿',
         hdInline: '只改这一行',
         hdApplied: '已写入标题装饰配置',
+        hdNoHeading: (lv) => `已写入配置；但文稿里没有 ${lv} 标题，所以看不到变化`,
+        hdSingleTitle: '或者：只改一个标题',
+        hdSinglePick: '把标题插到文稿里再选…',
+        hdOneApply: '只应用到这个标题',
+        hdOneApplied: (txt) => `只改了「${txt}」这一行`,
+        hdPickHeading: '先在下拉里选一个标题',
         hdInlineApplied: '已在光标处插入单段覆盖标记',
         imgPanelTitle: '本机图片',
         imgPanelHint: (n, size) => `已存 ${n} 张，占用 ${size}。这些图只在预览里可见，发布前要上传公众号素材库。`,
@@ -510,6 +516,12 @@ window.__ModuleLoader__.load({
         hdApply: 'Apply to draft',
         hdInline: 'Only this heading',
         hdApplied: 'Heading decoration written',
+        hdNoHeading: (lv) => `Saved, but the draft has no ${lv} heading yet — that's why nothing changed`,
+        hdSingleTitle: 'Or: restyle just one heading',
+        hdSinglePick: 'Add headings first…',
+        hdOneApply: 'Apply to this heading only',
+        hdOneApplied: (txt) => `Only "${txt}" changed`,
+        hdPickHeading: 'Pick a heading first',
         hdInlineApplied: 'Per-heading marker inserted',
         imgPanelTitle: 'Local images',
         imgPanelHint: (n, size) => `${n} image(s) stored, ${size}. They only render in the preview — upload them to the WeChat media library before publishing.`,
@@ -1541,6 +1553,9 @@ radial-gradient(circle at 82% 50%,var(--wt-accent) 0 26%,transparent 27%),
 radial-gradient(circle at 50% 82%,var(--wt-accent) 0 26%,transparent 27%),
 radial-gradient(circle at 18% 50%,var(--wt-accent) 0 26%,transparent 27%)}
 .wt-hd-name{display:block;font-size:10.5px;color:var(--wt-caption);text-align:center;line-height:1.2}
+.wt-hd-single{margin-top:10px;padding-top:8px;border-top:1px dashed var(--wt-border)}
+.wt-hd-single-row{display:flex;gap:8px;align-items:center}
+.wt-hd-single-row .wt-input{flex:1;height:28px;font-size:11.5px}
 .wt-hd-json{margin-top:8px;font-size:11.5px;color:var(--wt-muted)}
 .wt-hd-json summary{cursor:pointer;user-select:none}
 .wt-hd-json-body{display:flex;flex-direction:column;gap:6px;margin-top:6px}
@@ -2153,6 +2168,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       const [hdCustom, setHdCustom] = useState('')
       const [hdCustomList, setHdCustomList] = useState([])
       const [hdImport, setHdImport] = useState('')
+      const [hdSingle, setHdSingle] = useState('')
       const hdSvgInput = useRef(null)
       const motionInput = useRef(null)
       const [profileView, setProfileView] = useState(null)
@@ -2978,10 +2994,13 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
       }
 
       const hdConfig = buildHdeco()
+      // 预览要按当前选中的级别画：只选 h3 时还画 h2，就会「看起来没反应」
       const hdPreviewHtml = (() => {
         try {
           const cfgJson = JSON.stringify(hdConfig)
-          const src = '::: hdeco\n' + cfgJson + '\n:::\n\n## 这一节讲什么\n'
+          const levels = hdLevels.length ? hdLevels : ['h2']
+          const sample = levels.map((lv) => '#'.repeat(Number(lv.slice(1))) + ' 这一节讲什么').join('\n\n')
+          const src = '::: hdeco\n' + cfgJson + '\n:::\n\n' + sample + '\n'
           const out = vendor.render.render(src, themeObj, {})
           return out || ''
         } catch {
@@ -2989,14 +3008,91 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         }
       })()
 
+      /** 文稿里的标题清单（用于「只改一个标题」） */
+      const hdHeadings = (() => {
+        const list = []
+        const lines = markdown.split('\n')
+        let inFence = false
+        for (let i = 0; i < lines.length; i += 1) {
+          const line = lines[i]
+          if (/^\s*```/.test(line)) {
+            inFence = !inFence
+            continue
+          }
+          if (inFence) continue
+          const m = /^(#{1,6})\s+(.*)$/.exec(line)
+          if (m) {
+            list.push({
+              line: i,
+              level: m[1].length,
+              text: m[2].replace(/\s*:h\[[^\]]*\]:\s*/g, '').trim(),
+            })
+          }
+        }
+        return list
+      })()
+
+      /** 读取文稿里已有的 hdeco 配置（没有就返回空壳） */
+      const readHdeco = () => {
+        const re = /^::: hdeco[\s\S]*?^:::[ \t]*$/m
+        const hit = re.exec(markdown)
+        if (!hit) return { levels: {}, recipes: {} }
+        const body = hit[0].replace(/^::: hdeco\s*/, '').replace(/\n?:::\s*$/, '')
+        try {
+          const parsed = JSON.parse(body)
+          return parsed && typeof parsed === 'object' ? parsed : { levels: {}, recipes: {} }
+        } catch {
+          return { levels: {}, recipes: {} }
+        }
+      }
+
+      /** 把配置块写回文稿（替换已有块，或插到最前面） */
+      const writeHdeco = (cfg) => {
+        const block = '::: hdeco\n' + JSON.stringify(cfg, null, 2) + '\n:::\n'
+        const re = /^::: hdeco[\s\S]*?^:::[ \t]*$/m
+        return re.test(markdown) ? markdown.replace(re, block.replace(/\n$/, '')) : block + '\n' + markdown
+      }
+
       /** 写入文稿：替换已有 hdeco 块，或插到最前面 */
       const applyHdeco = () => {
-        const block = '::: hdeco\n' + JSON.stringify(hdConfig, null, 2) + '\n:::\n'
-        const re = /^::: hdeco[\s\S]*?^:::[ \t]*$/m
-        const next = re.test(markdown) ? markdown.replace(re, block.replace(/\n$/, '')) : block + '\n' + markdown
+        const next = writeHdeco(hdConfig)
+        const missing = hdLevels.filter(
+          (lv) => !new RegExp('^' + '#'.repeat(Number(lv.slice(1))) + '\\s+', 'm').test(markdown),
+        )
         commit(next)
         setPop('')
-        flash(t('hdApplied'))
+        if (missing.length) flash(t('hdNoHeading', missing.join(' / ')))
+        else flash(t('hdApplied'))
+      }
+
+      /** 只给某一个标题应用（自定义配方 + :h[id]: 覆盖），其余标题不动 */
+      const applyHdecoToOne = () => {
+        const idx = Number(hdSingle)
+        const heading = hdHeadings[idx]
+        if (!heading) {
+          flash(t('hdPickHeading'))
+          return
+        }
+        const rid = 'one' + Date.now().toString(36).slice(-5)
+        const cfg = readHdeco()
+        cfg.recipes = cfg.recipes || {}
+        cfg.recipes[rid] = hdConfig.recipes.cur
+        cfg.levels = cfg.levels || {}
+
+        const lines = writeHdeco(cfg).split('\n')
+        // 配置块插入后行号会平移，重新定位目标标题
+        const target = lines.findIndex(
+          (line, i) => i > 0 && new RegExp('^' + '#'.repeat(heading.level) + '\\s+').test(line) && line.includes(heading.text.slice(0, 12)),
+        )
+        if (target < 0) {
+          flash(t('hdPickHeading'))
+          return
+        }
+        const marker = ' :h[' + rid + ']:'
+        lines[target] = lines[target].replace(/\s*:h\[[^\]]*\]:\s*/g, '').replace(/\s*$/, '') + marker
+        commit(lines.join('\n'))
+        setPop('')
+        flash(t('hdOneApplied', heading.text.slice(0, 16)))
       }
 
       /** 只给当前光标所在标题加单段覆盖 */
@@ -4051,6 +4147,28 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
                 { className: 'wt-hd-check' },
                 h('input', { type: 'checkbox', checked: hdFront, onChange: (e) => setHdFront(e.target.checked) }),
                 t('hdFront'),
+              ),
+              h(
+                'div',
+                { className: 'wt-hd-single' },
+                h('div', { className: 'wt-hd-row' }, t('hdSingleTitle')),
+                h(
+                  'div',
+                  { className: 'wt-hd-single-row' },
+                  h(
+                    'select',
+                    { className: 'wt-input', value: hdSingle, onChange: (e) => setHdSingle(e.target.value) },
+                    h('option', { value: '' }, t('hdSinglePick')),
+                    hdHeadings.map((hd, i) =>
+                      h(
+                        'option',
+                        { key: hd.line, value: String(i) },
+                        `${'#'.repeat(hd.level)} ${hd.text.slice(0, 20)}`,
+                      ),
+                    ),
+                  ),
+                  h('button', { type: 'button', className: 'wt-btn', onClick: applyHdecoToOne }, t('hdOneApply')),
+                ),
               ),
               h('div', { className: 'wt-hd-row' }, t('hdPreview')),
               h('div', { className: 'wt-hd-preview', dangerouslySetInnerHTML: { __html: sanitizeHtml(hdPreviewHtml) } }),

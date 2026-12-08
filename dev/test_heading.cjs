@@ -135,5 +135,24 @@ for (const preset of ['diamond', 'ring', 'stripe', 'dots', 'glow', 'flower']) {
   ok('正文 / 列表仍在', html.includes('<p ') && html.includes('<li '), '')
 }
 
+// 15. 只选 h3 时，h3 配置必须真的作用在 h3 上（预览按级别画）
+{
+  const base = JSON.parse(JSON.stringify(W.WeHeading.recipes['card-bar-tail']))
+  base.id = 'cur'
+  const cfg = { levels: { h3: 'cur' }, recipes: { cur: base } }
+  const html = render('::: hdeco\n' + JSON.stringify(cfg) + '\n:::\n\n### 这一节讲什么\n')
+  ok('h3 级别生效', html.includes('display:flex'), '')
+}
+
+// 16. 只给单个标题：levels 为空，靠 :h[] 覆盖，另一个标题保持经典
+{
+  const base = JSON.parse(JSON.stringify(W.WeHeading.recipes['card-bar-tail']))
+  base.id = 'one1'
+  const cfg = { levels: {}, recipes: { one1: base } }
+  const html = render('::: hdeco\n' + JSON.stringify(cfg) + '\n:::\n\n## A 标题 :h[one1]:\n\n正文\n\n## B 标题\n')
+  ok('单标题应用：只有一个装饰', (html.match(/display:flex/g) || []).length === 1, '')
+  ok('单标题应用：标记不可见', !html.includes(':h['), '')
+}
+
 console.log(`\n${failed === 0 ? 'ALL PASS' : failed + ' FAILED'}`)
 process.exit(failed === 0 ? 0 : 1)
