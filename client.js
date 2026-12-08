@@ -6354,11 +6354,22 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px}
         cfg.recipes[rid] = hdConfig.recipes.cur
         cfg.levels = cfg.levels || {}
 
+        // 用「原始整行 + 它是第几个同名行」定位，避免行号平移、也避免同名标题打错
+        const srcLines = markdown.split('\n')
+        const origLine = srcLines[heading.line] || ''
+        const nthSame = srcLines.slice(0, heading.line).filter((line) => line === origLine).length
         const lines = writeHdeco(cfg).split('\n')
-        // 配置块插入后行号会平移，重新定位目标标题
-        const target = lines.findIndex(
-          (line, i) => i > 0 && new RegExp('^' + '#'.repeat(heading.level) + '\\s+').test(line) && line.includes(heading.text.slice(0, 12)),
-        )
+        let seen = 0
+        let target = -1
+        for (let i = 0; i < lines.length; i += 1) {
+          if (lines[i] === origLine) {
+            if (seen === nthSame) {
+              target = i
+              break
+            }
+            seen += 1
+          }
+        }
         if (target < 0) {
           flash(t('hdPickHeading'))
           return
